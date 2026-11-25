@@ -1,0 +1,874 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+:root {
+  --bg: #f4f4f5; --fg: #18181b; --dim: #71717a; --hover: rgba(0,0,0,.055); --sel: #ffffff;
+  --line: rgba(0,0,0,.09); --accent: #2563eb; --field: #ffffff; --card: #ffffff;
+  --ring: rgba(37,99,235,.16);
+  --shadow: 0 12px 40px rgba(0,0,0,.16), 0 0 0 1px rgba(0,0,0,.06);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1c1c1f; --fg: #ececee; --dim: #a1a1aa; --hover: rgba(255,255,255,.07); --sel: #2e2e33;
+    --line: rgba(255,255,255,.09); --accent: #5b8def; --field: #2a2a2e; --card: #26262a;
+    --ring: rgba(91,141,239,.22);
+    --shadow: 0 12px 40px rgba(0,0,0,.55), 0 0 0 1px rgba(255,255,255,.06);
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; }
+body { background: transparent; color: var(--fg); font: 13px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+       user-select: none; }
+#box { display: none; }
+#privacy-badge { display: none; flex: none; order: 5; align-self: center; margin: 0 6px;
+  padding: 4px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--sel);
+  color: var(--accent); font: inherit; font-weight: 600; cursor: pointer; }
+body.private #privacy-badge { display: block; }
+body.private { --accent: #7141bd; --ring: rgba(113,65,189,.2); }
+@media (prefers-color-scheme: dark) { body.private { --accent: #c4a1ff; --ring: rgba(196,161,255,.2); } }
+#privacy-badge:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+body.overlay.folded #privacy-badge { order: 0; }
+body.private-start { background: var(--bg); }
+#private-start { display: none; position: absolute; top: 108px; left: max(24px, calc(50% - 280px));
+  width: min(560px, calc(100% - 48px)); padding: 20px; border: 1px solid var(--line);
+  border-radius: 12px; background: var(--card); line-height: 1.5; max-height: calc(100% - 124px); overflow-y: auto; }
+body.private-start.overlay:not(.panel) #private-start { display: block; }
+#private-start h1 { margin: 0 0 8px; font-size: 20px; font-weight: 600; }
+#private-start p { margin: 8px 0; }
+#private-start button { margin-top: 6px; }
+body.home { background: var(--bg); }
+body.home #side { z-index: 2; }
+body.home #panel { z-index: 3; }
+#home { display: none; position: absolute; inset: 72px 0 0; overflow-y: auto;
+  padding: clamp(28px, 7vh, 72px) 24px 32px; background: var(--bg); }
+body.home:not(.panel) #home { display: block; }
+.home-inner { max-width: 900px; margin: 0 auto; }
+.home-head { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; margin-bottom: 32px; }
+.home-heading { flex: 1; min-width: 180px; }
+.home-heading h1 { font-size: 26px; font-weight: 600; letter-spacing: -.5px; margin: 0 0 6px; }
+#home-caption { color: var(--dim); margin: 0; line-height: 1.5; }
+.home-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+#home-grid { --site-size: 48px; --tile-size: 120px; display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--tile-size), 1fr)); gap: 12px; }
+.site { position: relative; min-width: 0; border-radius: 12px; }
+.site:hover, .site:focus-within { background: var(--hover); }
+.site-open { display: flex; width: 100%; min-height: calc(var(--site-size) + 80px); flex-direction: column;
+  align-items: center; gap: 12px; padding: 20px 10px 14px; border: 0; border-radius: 12px;
+  color: var(--fg); background: none; text-decoration: none; font: inherit; cursor: pointer; }
+.site-picture { display: grid; place-items: center; width: calc(var(--site-size) + 16px);
+  height: calc(var(--site-size) + 16px); border-radius: 14px; background: var(--card); border: 1px solid var(--line); }
+.site-picture .icon { width: var(--site-size); height: var(--site-size); border-radius: 8px; font-size: calc(var(--site-size) / 2); }
+.site-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+  overflow: hidden; overflow-wrap: anywhere; text-align: center; line-height: 1.4; max-width: 100%; }
+#home-grid.no-labels .site-name { display: none; }
+.site-edit { position: absolute; top: 4px; right: 4px; width: 28px; height: 28px; border: 0; border-radius: 7px;
+  background: var(--card); color: var(--dim); opacity: 0; cursor: pointer; font: 13px "Segoe Fluent Icons", "Segoe MDL2 Assets"; }
+.site:hover .site-edit, .site:focus-within .site-edit { opacity: 1; }
+.site-edit:hover { color: var(--fg); }
+@media (hover: none) { .site-edit { opacity: 1; } }
+#home-empty { padding: 30px 0; line-height: 1.6; color: var(--dim); }
+#home-empty[hidden] { display: none; }
+#home :is(a,button):focus-visible, #bookmark-editor :is(input,button):focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 3px; }
+#bookmark-editor { width: min(420px, calc(100vw - 40px)); max-height: calc(100vh - 40px); overflow-y: auto;
+  padding: 24px; color: var(--fg); background: var(--card); border: 1px solid var(--line);
+  border-radius: 12px; box-shadow: var(--shadow); }
+#bookmark-editor::backdrop { background: rgba(0,0,0,.35); }
+#bookmark-editor h2 { margin: 0 0 8px; font-size: 20px; }
+#bookmark-editor .hint { color: var(--dim); font-size: 12px; line-height: 1.5; }
+#bookmark-editor label { display: block; margin: 18px 0 6px; font-weight: 600; }
+#bookmark-editor .txt { width: 100%; }
+#bookmark-error { color: #b42318; line-height: 1.5; }
+@media (prefers-color-scheme: dark) { #bookmark-error { color: #ffb4ab; } }
+.bookmark-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
+#bookmark-delete { margin-right: auto; }
+#bookmark-delete[hidden] { display: none; }
+#field { width: 100%; height: 30px; border: 1px solid var(--accent); border-radius: 9px; padding: 0 12px;
+         background: var(--field); color: var(--fg); font: inherit; outline: none;
+         box-shadow: 0 0 0 3px var(--ring); }
+#sugg { list-style: none; margin: 0; padding: 4px; position: absolute; top: 34px; left: 0; right: 0;
+        background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow);
+        max-height: 62vh; overflow-y: auto; }
+#sugg:empty { display: none; }
+#sugg li, .row { display: flex; align-items: center; gap: 8px; padding: 7px 9px; border-radius: 7px; cursor: default; overflow: hidden; }
+#sugg li.on, .row:hover, #sugg li:hover { background: var(--hover); }
+.t { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.u { color: var(--dim); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 45%; }
+.kind { color: var(--dim); font-size: 11px; }
+
+/* the window's own bar: a row of tabs, a toolbar under it, in place of Windows' title bar */
+#side { display: flex; flex-flow: row wrap; align-content: flex-start; align-items: center;
+  gap: 0 6px; padding: 0 0 0 8px; height: 72px; background: var(--bg); position: relative;
+  box-shadow: inset 0 -1px 0 var(--line); }
+#side::before { content: ''; order: 4; flex-basis: 100%; height: 0; } /* the line break between the rows */
+
+/* pinned tabs, the tab row, the window buttons */
+#pins { order: 1; display: flex; flex: none; height: 36px; align-items: center; gap: 2px; }
+#pins:empty { display: none; }
+.pin { width: 28px; height: 28px; border-radius: 7px; display: grid; place-items: center; }
+.pin:hover { background: var(--hover); }
+.pin.active { background: var(--sel); box-shadow: inset 0 0 0 1px var(--line); }
+#tabs { order: 2; display: flex; flex: 1 1 0; min-width: 0; height: 36px; align-items: center;
+  flex-direction: row; gap: 4px; overflow-x: auto; overflow-y: hidden; }
+#tabs::-webkit-scrollbar { display: none; }
+.tab { flex: 0 1 200px; min-width: 64px; height: 30px; padding: 0 8px; border-radius: 8px; }
+.tab:hover:not(.active) { background: var(--hover); }
+.tab.active { background: var(--sel); box-shadow: 0 1px 2px rgba(0,0,0,.10); }
+.tab .t { font-size: 12.5px; }
+.tab:not(.active):not(:hover) .t { color: var(--dim); }
+.tab .x { width: 18px; height: 18px; border-radius: 5px; border: 0; background: none; color: var(--dim);
+  font: 13px/1 "Segoe UI", sans-serif; display: grid; place-items: center; visibility: hidden; }
+.tab:hover .x, .tab.active .x { visibility: visible; }
+.tab .x:hover { background: var(--hover); color: var(--fg); }
+.tab.shown:not(.active) { box-shadow: inset 0 0 0 1px var(--line); }
+.icon { width: 16px; height: 16px; flex: none; border-radius: 4px; display: grid; place-items: center;
+  font-size: 9px; font-weight: 600; background: var(--hover); color: var(--dim); }
+img.icon { background: none; object-fit: contain; }
+.icon.blank { background: none; font: 12px "Segoe Fluent Icons", "Segoe MDL2 Assets"; }
+.private .icon { background: #7b4fd6; color: #fff; }
+.snd { border: 0; background: none; color: var(--dim); font-size: 12px; padding: 0 2px; flex: none; }
+.snd:hover { color: var(--fg); }
+.snd.muted { color: var(--accent); }
+.sm { width: 13px; height: 10px; flex: none; border: 1.5px solid var(--dim); border-radius: 2px;
+  background: linear-gradient(90deg, transparent 42%, var(--dim) 42% 58%, transparent 58%); }
+
+/* the new-tab button, right after the last tab */
+.add { flex: none; width: 26px; height: 26px; justify-content: center; padding: 0; border-radius: 7px; color: var(--dim); }
+.add:hover { background: var(--hover); color: var(--fg); }
+.add .plus { font-size: 15px; line-height: 16px; }
+.add .label { display: none; }
+
+/* minimize, maximize, close: in place of Windows' title bar */
+#win { order: 3; display: flex; justify-content: flex-end; flex: none; height: 36px; }
+#win button { width: 46px; height: 36px; border: 0; background: none; color: var(--dim);
+  font: 10px "Segoe Fluent Icons", "Segoe MDL2 Assets"; }
+#win button:hover { background: var(--hover); color: var(--fg); }
+#win #w-close:hover { background: #c42b1c; color: #fff; }
+body.overlay.folded #win { display: none; }
+
+/* back, forward, reload */
+#nav { order: 5; display: flex; gap: 2px; flex: none; height: 36px; align-items: center; }
+#nav button, #bar button { width: 28px; height: 28px; border: 0; border-radius: 7px; background: none;
+  color: var(--fg); display: grid; place-items: center; padding: 0;
+  font: 13px "Segoe Fluent Icons", "Segoe MDL2 Assets"; }
+#nav button:hover:not(:disabled), #bar button:hover { background: var(--hover); }
+#nav button:disabled { color: var(--dim); opacity: .4; }
+body.overlay.folded #nav { display: none; }
+
+/* the address pill, the field that takes its place, and the list under it */
+#omni { order: 6; flex: 1 1 0; min-width: 0; height: 30px; position: relative; }
+#addr { position: absolute; inset: 0; display: flex; align-items: center; gap: 8px; padding: 0 12px;
+  border-radius: 9px; background: var(--hover); border: 1px solid transparent; cursor: text;
+  transition: background .12s, border-color .12s; }
+#addr:hover { background: var(--field); border-color: var(--line); }
+#addr .lock { font: 11px "Segoe Fluent Icons", "Segoe MDL2 Assets"; color: var(--dim); flex: none; }
+#addr .u { flex: 1; max-width: none; font-size: 13px; color: var(--fg); }
+#addr .u .h { color: var(--fg); } #addr .u .p { color: var(--dim); }
+#addr .store { flex: none; border: 0; border-radius: 8px; padding: 4px 10px; background: var(--accent);
+  color: #fff; font: 12px "Segoe UI", sans-serif; cursor: pointer; }
+#addr .store:disabled { opacity: .6; }
+#omni.on #addr { display: none; }
+#omni.on #box { display: block; position: absolute; inset: 0; }
+
+/* the toolbar's icons: bookmark, shields, extensions, menu */
+#bar { order: 7; display: flex; gap: 4px; flex: none; height: 36px; align-items: center; padding-right: 8px; }
+#bar button { color: var(--dim); }
+#bar button:hover { color: var(--fg); }
+#bar button.on { color: #f5b301; }
+#b-shield { display: grid; place-items: center; position: relative; color: #e8590c !important; }
+#b-shield.down { color: var(--dim) !important; }
+#b-shield .n { position: absolute; top: 1px; right: 1px; font: 600 8.5px "Segoe UI", sans-serif; color: var(--fg); }
+body.overlay.folded #addr, body.overlay.folded #pins,
+body.overlay.folded #tabs, body.overlay.folded #bar { display: none; }
+
+/* panels (history, bookmarks, settings) over the page; the tabs stay where they are */
+body.overlay.folded #pins, body.overlay.folded #tabs, body.overlay.folded #bar { display: none; }
+#panel { display: none; position: fixed; left: 50%; top: 12vh; transform: translateX(-50%);
+  width: min(640px, 92vw); max-height: 76vh; flex-direction: column; background: var(--bg);
+  border: 1px solid var(--line); border-radius: 12px; padding: 10px; box-shadow: var(--shadow); }
+#panel.open { display: flex; }
+body.overlay.panel #box { display: none; }
+#panel h2 { font-size: 14px; margin: 2px 4px 8px; }
+#pq { width: 100%; height: 32px; border: 1px solid var(--line); border-radius: 8px; padding: 0 10px;
+  background: var(--field); color: var(--fg); font: inherit; outline: none; margin-bottom: 6px; }
+#plist { overflow-y: auto; flex: 1; min-width: 0; }
+.sbody { display: flex; gap: 14px; min-height: 0; flex: 1 1 auto; }
+#snav { display: none; }
+#panel.settings { width: min(1000px, 94vw); height: calc(92vh - 72px); max-height: calc(92vh - 72px);
+  top: calc(72px + 4vh); }
+#panel.settings #snav { display: flex; flex-direction: column; gap: 1px; width: 220px; flex: none; overflow-y: auto; }
+#snav button { display: flex; align-items: center; gap: 10px; text-align: left; border: 0; background: none; color: var(--fg);
+  font: inherit; padding: 8px 10px; border-radius: 7px; }
+#snav button:hover { background: var(--hover); }
+#snav button.on { background: var(--hover); color: var(--accent); font-weight: 600; }
+#snav .ic { font: 14px "Segoe Fluent Icons", "Segoe MDL2 Assets"; width: 16px; text-align: center; }
+#panel.settings h3 { font-size: 15px; text-transform: none; letter-spacing: 0; color: var(--fg); margin: 22px 8px 6px; }
+#panel h4 { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--dim); margin: 14px 8px 4px; }
+.set > .t { flex: 1; min-width: 0; }
+.grp { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end; flex: none; max-width: 60%; }
+.txt { height: 30px; width: 260px; border: 1px solid var(--line); border-radius: 7px; padding: 0 10px; background: var(--field); color: var(--fg); font: inherit; }
+#plist select { height: 30px; border: 1px solid var(--line); border-radius: 7px; background: var(--field); color: var(--fg); font: inherit; padding: 0 6px; max-width: 260px; }
+.spacer { height: 60vh; }
+#addr .store { flex: none; border: 0; border-radius: 12px; padding: 3px 10px; background: var(--accent); color: #fff; font: 12px inherit; cursor: pointer; }
+#addr .store:disabled { opacity: .6; }
+
+/* glyphs from Windows' own icon font */
+.g { font-family: "Segoe Fluent Icons", "Segoe MDL2 Assets" !important; }
+.snd { border: 0; background: none; color: var(--dim); font-size: 12px; padding: 0 2px; flex: none; }
+.snd:hover { color: var(--fg); }
+.snd.muted { color: var(--accent); }
+/* the two-pages mark on tabs in a split view */
+.sm { width: 13px; height: 10px; flex: none; border: 1.5px solid var(--dim); border-radius: 2px;
+      background: linear-gradient(90deg, transparent 42%, var(--dim) 42% 58%, transparent 58%); }
+.tab.shown:not(.active) { box-shadow: inset 0 0 0 1px var(--line); }
+#b-shield { display: flex; align-items: center; justify-content: center; gap: 3px; }
+#b-shield .n { font: 600 10px "Segoe UI", sans-serif; }
+#b-shield.down { opacity: .45; }
+
+/* Settings */
+#panel.settings #pq { display: none; }
+#panel h3 { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--dim);
+            margin: 14px 4px 4px; }
+#panel h3:first-child { margin-top: 2px; }
+.set { display: flex; align-items: center; gap: 12px; padding: 7px 8px; border-radius: 6px; min-height: 36px; }
+.set .t { white-space: normal; }
+.set .hint { display: block; color: var(--dim); font-size: 11px; }
+.seg { display: flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; flex: none; }
+.seg button, .btn { border: 0; background: none; color: var(--fg); font: inherit; padding: 5px 10px; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button.on { background: var(--accent); color: #fff; }
+.btn { border: 1px solid var(--line); border-radius: 7px; flex: none; }
+.btn:hover:not(:disabled), .seg button:hover:not(.on) { background: var(--hover); }
+.btn:disabled { color: var(--dim); }
+.btn.warn { border-color: #c42b1c; color: #c42b1c; }
+select { font: inherit; color: var(--fg); background: var(--field); border: 1px solid var(--line); border-radius: 7px; padding: 4px 6px; }
+.sw { appearance: none; width: 36px; height: 20px; border-radius: 10px; background: var(--line); position: relative; flex: none; margin: 0; }
+.sw::after { content: ''; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: left .12s; }
+.sw:checked { background: var(--accent); }
+.sw:checked::after { left: 19px; }
+#panel a { color: var(--accent); cursor: pointer; }
+
+/* ---- polish: rows and cards ---- */
+.row { transition: background .12s; }
+#bar button { font-size: 14px; }
+#panel { border-radius: 14px; border: 0; box-shadow: var(--shadow); }
+
+/* ---- Settings: a nav on the left, one section on the right, rows in cards ---- */
+#panel.settings { padding: 0; overflow: hidden; background: var(--bg); }
+#panel.settings #ptitle { display: none; }
+#panel.settings .sbody { gap: 0; height: 100%; }
+#panel.settings #snav { width: 232px; padding: 18px 10px; gap: 2px; border-right: 1px solid var(--line); background: var(--bg); }
+#panel.settings #snav::before { content: 'Settings'; font: 600 18px "Segoe UI Variable Display", "Segoe UI", sans-serif; padding: 4px 12px 14px; }
+#snav button { padding: 9px 12px; border-radius: 8px; color: var(--fg); }
+#snav button.on { background: var(--hover); color: var(--fg); font-weight: 600; box-shadow: inset 3px 0 0 var(--accent); }
+#snav .ic { color: var(--dim); }
+#snav button.on .ic { color: var(--accent); }
+#panel.settings #plist { padding: 22px 32px 40px; }
+#plist .page { display: none; max-width: 760px; margin: 0 auto; }
+#plist .page.on { display: block; }
+#panel.settings h3 { font: 600 22px "Segoe UI Variable Display", "Segoe UI", sans-serif; margin: 6px 2px 16px; }
+#panel.settings h4 { font-size: 12px; font-weight: 600; text-transform: none; letter-spacing: 0; color: var(--dim); margin: 22px 4px 8px; }
+.card { background: var(--card); border-radius: 12px; box-shadow: 0 0 0 1px var(--line); overflow: hidden; }
+.card .set { border-radius: 0; padding: 12px 16px; min-height: 56px; }
+.card .set + .set { border-top: 1px solid var(--line); }
+.set .t { font-size: 13.5px; }
+.set .hint { margin-top: 2px; font-size: 12px; }
+.seg { border-radius: 8px; background: var(--hover); border: 0; padding: 2px; gap: 2px; }
+.seg button { border-radius: 6px; padding: 5px 12px; }
+.seg button + button { border-left: 0; }
+.seg button.on { background: var(--card); color: var(--fg); box-shadow: 0 1px 3px rgba(0,0,0,.15); font-weight: 600; }
+.btn { border-radius: 8px; padding: 6px 14px; background: var(--card); }
+.txt, #plist select { border-radius: 8px; height: 32px; }
+.sw { width: 40px; height: 22px; border-radius: 11px; background: var(--dim); opacity: .55; cursor: pointer; }
+.sw:checked { opacity: 1; }
+.sw::after { width: 16px; height: 16px; top: 3px; left: 3px; transition: left .15s; }
+.sw:checked::after { left: 21px; }
+.about { display: flex; gap: 14px; align-items: flex-start; padding: 16px; }
+.about .name { font-weight: 600; font-size: 15px; margin-bottom: 4px; }
+#panel:focus { outline: none; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: var(--line); border-radius: 5px; border: 2px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-thumb:hover { background-color: var(--dim); }
+::-webkit-scrollbar-track { background: transparent; }
+</style>
+</head>
+<body class="top">
+<div id="side">
+  <div id="win">
+    <button id="w-min" title="Minimize">&#xE921;</button><button id="w-max" title="Maximize">&#xE922;</button><button id="w-close" title="Close">&#xE8BB;</button>
+  </div>
+  <div id="nav">
+    <button id="n-back" title="Back (Alt+Left)">&#xE72B;</button><button id="n-fwd" title="Forward (Alt+Right)">&#xE72A;</button><button id="n-reload" title="Reload (F5)">&#xE72C;</button>
+  </div>
+  <div id="omni">
+    <div id="addr" title="Search or enter address (Ctrl+L)"><span class="lock"></span><span class="t u"></span></div>
+    <div id="box"><input id="field" spellcheck="false" autocomplete="off"><ul id="sugg"></ul></div>
+  </div>
+  <button id="privacy-badge" title="Private browsing protects local history. It does not hide traffic from your Wi-Fi network.">Private</button>
+  <div id="pins"></div>
+  <div id="tabs"></div>
+  <div id="bar">
+    <button id="b-mark" class="g" title="Bookmark this page (Ctrl+Shift+B)">&#xE734;</button>
+    <button id="b-shield" class="g" title="Shields"></button>
+    <button id="b-ext" class="g" title="Extensions">&#xEA86;</button>
+    <button id="b-menu" class="g" title="Menu (Alt+F)">&#xE712;</button>
+  </div>
+</div>
+<div id="panel"><h2 id="ptitle"></h2><input id="pq" placeholder="Filter" spellcheck="false"><div class="sbody"><div id="snav"></div><div id="plist"></div></div></div>
+<section id="private-start" aria-label="Private browsing">
+  <h1>You're browsing privately</h1>
+  <p>Visits and searches stay out of your history. Private cookies are separate from regular browsing. Downloads and saved files remain.</p>
+  <p><strong>Private mode does not hide websites from your Wi-Fi network.</strong> Use a trusted VPN or Tor Browser for network privacy.</p>
+  <button class="btn" id="private-info">Privacy settings</button>
+</section>
+<main id="home" aria-labelledby="home-title">
+  <div class="home-inner">
+    <header class="home-head">
+      <div class="home-heading"><h1 id="home-title">Your places</h1><p id="home-caption">Your bookmarks, ready when you are.</p></div>
+      <div class="home-actions"><button class="btn" id="home-add">Add website</button><button class="btn" id="home-customize">Customize</button></div>
+    </header>
+    <div id="home-grid"></div>
+    <p id="home-empty" hidden>Save your first website with Add website, or bookmark a page using the star in the toolbar.</p>
+  </div>
+</main>
+<dialog id="bookmark-editor" aria-labelledby="bookmark-heading" aria-describedby="bookmark-description">
+  <form id="bookmark-form">
+    <h2 id="bookmark-heading">Add website</h2>
+    <p id="bookmark-description" class="hint">Saved in your bookmarks and shown on Home.</p>
+    <label for="bookmark-name">Name</label><input class="txt" id="bookmark-name" maxlength="200" placeholder="e.g. My reading list" autocomplete="off">
+    <label for="bookmark-url">Website address</label><input class="txt" id="bookmark-url" required maxlength="8192" placeholder="https://example.com" spellcheck="false" autocomplete="off" aria-describedby="bookmark-error">
+    <p id="bookmark-error" role="alert"></p>
+    <div class="bookmark-actions"><button type="button" class="btn" id="bookmark-delete" hidden>Remove bookmark</button><button type="button" class="btn" id="bookmark-cancel">Cancel</button><button type="submit" class="btn" id="bookmark-save">Save</button></div>
+  </form>
+</dialog>
+<script>
+const $ = id => document.getElementById(id);
+const post = o => window.ipc.postMessage(JSON.stringify(o));
+const field = $('field'), sugg = $('sugg'), body = document.body;
+let S = { tabs: [] }, mode = 'here', items = [], sel = 0, listFor = '', panelKind = null, finishing = false;
+
+const hostOf = u => { try { return new URL(u).host; } catch { return ''; } };
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+// The page's own favicon when the app knows it, else the site's /favicon.ico;
+// one that failed once is not asked for again (no flicker on every render).
+const badIcons = new Set();
+function icon(t) {
+  // Private page addresses must never be fetched by the frame's regular profile.
+  if (t.private || body.classList.contains('private')) {
+    const g = el('span', 'icon blank'); g.innerHTML = '&#xE72E;'; return g;
+  }
+  if (!t.icon && (!t.url || t.url === 'about:blank')) {
+    const g = el('span', 'icon blank');
+    g.innerHTML = '&#xE774;'; // a globe, as Chrome shows before a page has one
+    return g;
+  }
+  const letter = el('span', 'icon', ((hostOf(t.url) || t.title || '?').replace(/^www\./, '')[0] || '?').toUpperCase());
+  const h = hostOf(t.url);
+  const src = t.icon && /^(https?|data):/.test(t.icon) ? t.icon : !t.private && /^https?:/.test(t.url) && h ? new URL(t.url).origin + '/favicon.ico' : '';
+  if (!src || badIcons.has(src)) return letter;
+  const img = el('img', 'icon'); img.decoding = 'async'; img.draggable = false; img.alt = ''; img.loading = 'lazy'; img.referrerPolicy = 'no-referrer'; img.src = src;
+  img.onerror = () => { badIcons.add(src); img.replaceWith(letter); };
+  return img;
+}
+function wire(node, t) {
+  node.onclick = () => post({ cmd: 'select', id: t.id });
+  node.onauxclick = e => { if (e.button === 1) post({ cmd: 'close', id: t.id }); };
+  node.oncontextmenu = e => { e.preventDefault(); post({ cmd: 'tabmenu', id: t.id }); };
+  node.title = `${t.title}\n${t.url}${t.private ? '\nPrivate' : ''}${t.split ? '\nIn a split view' : ''}`;
+}
+function sound(t) {
+  const b = el('button', 'snd g' + (t.muted ? ' muted' : ''));
+  b.innerHTML = t.muted ? '&#xE74F;' : '&#xE767;';
+  b.title = t.muted ? 'Unmute site' : 'Mute site';
+  b.onclick = e => { e.stopPropagation(); post({ cmd: 'mute', id: t.id }); };
+  return b;
+}
+
+function render(s) {
+  S = s;
+  const privateMode = !!s.privateWindow || s.tabs.some(t => t.active && t.private);
+  body.classList.toggle('private', privateMode);
+  body.classList.toggle('private-start', privateMode && s.tabs.some(t => t.active && t.url === 'about:blank'));
+  renderHome(s.home);
+  $('privacy-badge').textContent = s.privateWindow ? 'Private window' : 'Private tab';
+  $('b-mark').disabled = privateMode;
+  $('b-ext').disabled = !!s.privateWindow;
+  // The app decides whether anything covers the page; a panel or box it has
+  // put away must not stay drawn in the strip.
+  if (!s.overlay && body.classList.contains('overlay')) { closePanel(); items = []; sugg.replaceChildren(); $('omni').classList.remove('on'); body.classList.remove('overlay'); }
+  body.classList.toggle('folded', !!s.folded);
+  const pins = $('pins'), tabs = $('tabs');
+  pins.replaceChildren(); tabs.replaceChildren();
+  for (const t of s.tabs) {
+    if (t.pinned) {
+      const p = el('div', 'pin' + (t.active ? ' active' : '')); p.append(icon(t)); wire(p, t); pins.append(p);
+    } else {
+      const r = el('div', 'row tab' + (t.active ? ' active' : '') + (t.shown ? ' shown' : '') + (t.private ? ' private' : ''));
+      const x = el('button', 'x', '×');
+      x.onclick = e => { e.stopPropagation(); post({ cmd: 'close', id: t.id }); };
+      r.append(icon(t), el('span', 't', t.title || t.url));
+      if (t.audio || t.muted) r.append(sound(t));
+      if (t.split) r.append(el('span', 'sm'));
+      r.append(x); wire(r, t); tabs.append(r);
+    }
+  }
+  // New tab sits right after the last tab, as in any browser.
+  const add = el('div', 'row add');
+  add.title = privateMode ? 'New private tab (Ctrl+T)' : 'New tab (Ctrl+T)';
+  add.append(el('span', 'plus', '+'), el('span', 't label', 'New Tab'));
+  add.onclick = () => post({ cmd: 'command', name: 'new' });
+  tabs.append(add);
+  $('n-back').disabled = !s.back;
+  $('n-fwd').disabled = !s.forward;
+  const rl = $('n-reload');
+  rl.innerHTML = s.loading ? '&#xE711;' : '&#xE72C;';
+  rl.title = s.loading ? 'Stop (Esc)' : 'Reload (F5)';
+  rl.disabled = !s.live;
+  const cur = s.tabs.find(t => t.active), u = cur && cur.url !== 'about:blank' ? cur.url : '';
+  const addr = $('addr'), lock = addr.querySelector('.lock'), text = addr.querySelector('.u');
+  lock.innerHTML = /^https:/.test(u) ? '&#xE72E;' : u ? '&#xE946;' : '&#xE721;';
+  lock.title = /^https:/.test(u) ? 'HTTPS encrypts page content. Your network may still see the site you connect to.' : u ? 'Not secure' : '';
+  text.replaceChildren();
+  if (u) {
+    let h = hostOf(u), rest = u.replace(/^[a-z]+:\/\//, '').slice(h.length);
+    if (!h) { h = u; rest = ''; }
+    text.append(el('span', 'h', h.replace(/^www\./, '')), el('span', 'p', rest === '/' ? '' : rest));
+  } else text.append(el('span', 'p', 'Search or enter address'));
+  addr.querySelector('.store')?.remove();
+  if (s.store) {
+    const b = el('button', 'store', s.installing ? 'Adding…' : 'Add to Brisklark');
+    b.disabled = !!s.installing;
+    b.onclick = e => { e.stopPropagation(); post({ cmd: 'command', name: 'install' }); };
+    addr.append(b);
+  }
+  $('b-mark').innerHTML = s.bookmarked ? '&#xE735;' : '&#xE734;';
+  $('b-mark').classList.toggle('on', s.bookmarked);
+  const sh = $('b-shield');
+  sh.innerHTML = '&#xEA18;';
+  if (s.shields && s.blocked) sh.append(el('span', 'n', s.blocked > 99 ? '99+' : s.blocked));
+  sh.classList.toggle('down', !s.shields);
+  sh.title = s.shields ? `Shields up: ${s.blocked} blocked on this page` : 'Shields down for this page';
+  if (document.activeElement !== field) {
+    const a = s.tabs.find(t => t.active);
+    field.value = a && a.url !== 'about:blank' ? hostOf(a.url).replace(/^www\./, '') || a.url : '';
+    field.placeholder = privateMode ? 'Private: search or enter address' : 'Search or enter address';
+  }
+}
+
+function focusField(o) {
+  mode = o.mode; closePanel(); finishing = false;
+  $('omni').classList.add('on');
+  body.classList.toggle('overlay', o.overlay);
+  field.placeholder = mode === 'tabs' ? 'Switch to tab…' : body.classList.contains('private') ? 'Private: search or enter address' : mode === 'new' ? 'New tab: search or enter address' : 'Search or enter address';
+  field.value = o.text || '';
+  field.focus(); field.select();
+  query();
+}
+function query() { post({ cmd: 'suggest', q: field.value, tabs: mode === 'tabs' }); }
+function suggest(list) {
+  if (document.activeElement !== field) return;
+  items = list; sel = 0; listFor = field.value; sugg.replaceChildren();
+  list.forEach((it, i) => {
+    const li = el('li', i === sel ? 'on' : '');
+    li.append(it.kind === 'go' ? el('span', 'kind', '→') : icon(it), el('span', 't', it.kind === 'go' ? it.url : (it.title || it.url)));
+    if (it.kind !== 'go') li.append(el('span', 'u', it.kind === 'tab' ? 'Switch to tab' : hostOf(it.url)));
+    li.onmousedown = e => { e.preventDefault(); pick(it); };
+    sugg.append(li);
+  });
+}
+function pick(it) {
+  // The list may belong to text that has since changed: only a tab picked from
+  // the list for what is typed now wins over the text itself.
+  if (it && it.kind === 'tab' && field.value === listFor) post({ cmd: 'select', id: it.id });
+  else if (it && it.kind !== 'go' && field.value === listFor) post({ cmd: 'go', text: it.url, mode });
+  else if (field.value.trim()) post({ cmd: 'go', text: field.value, mode });
+  else return finish();
+  reset();
+}
+function reset() { items = []; sugg.replaceChildren(); $('omni').classList.remove('on'); body.classList.remove('overlay'); finishing = true; field.blur(); finishing = false; }
+// Leaving the field redraws nothing: a re-render here swaps the element the
+// mouse is over between press and release, and the click (a tab, +) is lost.
+function finish(cancel) { reset(); post({ cmd: 'done', cancel: !!cancel }); }
+
+let homeSignature = '', editedBookmark = null, removingBookmark = false;
+function renderHome(home) {
+  body.classList.toggle('home', !!home);
+  if (!home) {
+    if ($('bookmark-editor').open) $('bookmark-editor').close();
+    if (homeSignature) $('home-grid').replaceChildren();
+    homeSignature = '';
+    return;
+  }
+  const signature = JSON.stringify(home);
+  if (signature === homeSignature) return;
+  homeSignature = signature;
+  const grid = $('home-grid'), focused = document.activeElement;
+  const focusedSite = focused.closest('.site');
+  const focusedUrl = focusedSite?.dataset.url, wasEdit = focused.classList.contains('site-edit');
+  grid.replaceChildren();
+  const size = [32, 48, 64].includes(home.size) ? home.size : 48;
+  grid.style.setProperty('--site-size', size + 'px');
+  grid.style.setProperty('--tile-size', (size + 72) + 'px');
+  grid.classList.toggle('no-labels', !home.labels);
+  $('home-caption').textContent = home.show ? 'Your bookmarks, ready when you are.' : 'Saved websites are hidden. Turn them on in Customize.';
+  $('home-empty').hidden = !home.show || home.bookmarks.length > 0;
+  if (home.show) for (const bookmark of home.bookmarks) {
+    const name = bookmark.title || hostOf(bookmark.url) || bookmark.url;
+    const site = el('div', 'site'); site.dataset.url = bookmark.url;
+    const link = el('a', 'site-open'); link.href = bookmark.url; link.title = name + '\n' + bookmark.url;
+    link.setAttribute('aria-label', name);
+    const picture = el('span', 'site-picture'); picture.append(icon(bookmark));
+    link.append(picture, el('span', 'site-name', name));
+    const visit = e => {
+      if (e.button !== 0 && e.button !== 1) return;
+      e.preventDefault();
+      reset();
+      post({ cmd: 'go', text: bookmark.url, mode: e.button === 1 || e.ctrlKey || e.metaKey ? 'new' : 'here' });
+    };
+    link.onclick = visit; link.onauxclick = visit;
+    const edit = el('button', 'site-edit'); edit.innerHTML = '&#xE70F;'; edit.title = 'Edit ' + name;
+    edit.setAttribute('aria-label', 'Edit ' + name);
+    edit.onclick = () => editBookmark(bookmark);
+    site.oncontextmenu = e => { e.preventDefault(); editBookmark(bookmark); };
+    site.append(link, edit); grid.append(site);
+  }
+  if (focusedSite) {
+    const site = [...grid.children].find(s => s.dataset.url === focusedUrl);
+    (site?.querySelector(wasEdit ? '.site-edit' : '.site-open') || $('home-add')).focus();
+  }
+}
+function editBookmark(bookmark = null) {
+  editedBookmark = bookmark?.url ?? null; removingBookmark = false;
+  $('bookmark-heading').textContent = bookmark ? 'Edit bookmark' : 'Add website';
+  $('bookmark-name').value = bookmark?.title || '';
+  $('bookmark-url').value = bookmark?.url || '';
+  $('bookmark-error').textContent = '';
+  $('bookmark-delete').hidden = !bookmark;
+  $('bookmark-delete').textContent = 'Remove bookmark';
+  $('bookmark-delete').disabled = false; $('bookmark-save').disabled = false;
+  finishing = true;
+  $('bookmark-editor').showModal();
+  $('bookmark-name').focus();
+  finishing = false;
+}
+function bookmarkSaved(result) {
+  $('bookmark-save').disabled = false; $('bookmark-delete').disabled = false;
+  if (result.ok) $('bookmark-editor').close();
+  else $('bookmark-error').textContent = result.error || 'Could not save this bookmark.';
+}
+$('home-add').onclick = () => editBookmark();
+$('home-customize').onclick = () => post({ cmd: 'command', name: 'home-settings' });
+$('bookmark-cancel').onclick = () => $('bookmark-editor').close();
+$('bookmark-form').onsubmit = e => {
+  e.preventDefault();
+  $('bookmark-error').textContent = '';
+  const text = $('bookmark-url').value.trim();
+  let url;
+  try {
+    url = new URL(text.includes('://') ? text : 'https://' + text);
+    if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || /\s/.test(text)) throw new Error();
+  } catch {
+    $('bookmark-error').textContent = 'Enter a valid http:// or https:// website address, such as example.com.';
+    $('bookmark-url').focus(); return;
+  }
+  $('bookmark-save').disabled = true;
+  post({ cmd: 'save-bookmark', original: editedBookmark, title: $('bookmark-name').value, url: url.href });
+};
+$('bookmark-delete').onclick = () => {
+  if (!removingBookmark) { removingBookmark = true; $('bookmark-delete').textContent = 'Confirm removal'; return; }
+  $('bookmark-delete').disabled = true;
+  post({ cmd: 'remove-bookmark', url: editedBookmark });
+};
+
+field.oninput = query;
+// Switching to another window is not leaving the box.
+field.onblur = e => { if (e.relatedTarget?.closest('#home, #bookmark-editor')) return; if (!finishing && !panelKind && (document.hasFocus() || !body.classList.contains('overlay'))) finish(); };
+field.onkeydown = e => {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    if (!items.length) return;
+    sel = (sel + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length;
+    [...sugg.children].forEach((li, i) => li.classList.toggle('on', i === sel));
+  } else if (e.key === 'Enter') { e.preventDefault(); pick(items[sel]); }
+  else if (e.key === 'Escape') { e.preventDefault(); finish(true); }
+};
+field.onfocus = () => { if (!body.classList.contains('overlay') && mode !== 'tabs') { mode = 'here'; query(); } };
+
+// History, bookmarks and parked tabs
+const pq = $('pq');
+function panel(o) {
+  panelKind = o.kind;
+  body.classList.add('overlay', 'panel');
+  $('panel').classList.add('open');
+  $('panel').classList.remove('settings');
+  $('ptitle').textContent = o.kind === 'history' ? 'History' : o.kind === 'parked' ? 'Parked tabs' : 'Bookmarks';
+  if (document.activeElement !== pq) { pq.value = ''; pq.focus(); }
+  const list = $('plist'); list.replaceChildren();
+  if (!o.items.length) list.append(el('div', 'row u', o.kind === 'parked' ? 'Nothing parked.' : 'Nothing here yet.'));
+  for (const it of o.items) {
+    const r = el('div', 'row');
+    r.append(icon(it), el('span', 't', it.title || it.url),
+             el('span', 'u', it.last ? new Date(it.last * 1000).toLocaleString() : hostOf(it.url)));
+    if (o.kind === 'bookmarks' || o.kind === 'parked') {
+      const x = el('button', 'x', '×'); x.style.visibility = 'visible';
+      x.style.cssText += 'border:0;background:none;color:var(--dim);font-size:14px';
+      x.title = o.kind === 'parked' ? 'Remove' : 'Remove bookmark';
+      x.onclick = e => { e.stopPropagation(); post({ cmd: o.kind === 'parked' ? 'unpark' : 'unbookmark', url: it.url }); };
+      r.append(x);
+    }
+    r.title = it.url;
+    r.onclick = () => {
+      closePanel(); body.classList.remove('overlay');
+      if (o.kind === 'parked') post({ cmd: 'open-parked', url: it.url });
+      else post({ cmd: 'go', text: it.url, mode: 'here' });
+    };
+    list.append(r);
+  }
+}
+function closePanel() { panelKind = null; $('panel').classList.remove('open', 'settings'); body.classList.remove('panel'); }
+
+// Settings: one section at a time; every change applies at once and the app
+// sends the panel back.
+let settingsAt = 'start';
+const SECTIONS = [
+  ['start', 'General', '&#xE80F;'], ['home', 'Home', '&#xE80F;'], ['appearance', 'Appearance', '&#xE790;'], ['shields', 'Shields', '&#xEA18;'],
+  ['privacy', 'Privacy', '&#xE72E;'], ['autofill', 'Passwords and autofill', '&#xE8D7;'], ['extensions', 'Extensions', '&#xEA86;'],
+  ['downloads', 'Downloads', '&#xE896;'], ['languages', 'Languages', '&#xF2B7;'], ['system', 'System', '&#xE7F8;'],
+  ['goodies', 'Goodies', '&#xE82F;'],
+  ['about', 'About Brisklark', '&#xE946;'],
+];
+function settingsGo(key) {
+  settingsAt = key;
+  for (const s of $('plist').children) s.classList.toggle('on', s.id === 's-' + key);
+  for (const b of $('snav').children) b.classList.toggle('on', b.dataset.k === key);
+  $('plist').scrollTop = 0;
+}
+function settings(o) {
+  panelKind = 'settings';
+  body.classList.add('overlay', 'panel');
+  const p = $('panel'), list = $('plist'), nav = $('snav'), keep = list.scrollTop, fresh = !p.classList.contains('settings');
+  p.classList.add('open', 'settings');
+  $('ptitle').textContent = 'Settings';
+  list.replaceChildren(); nav.replaceChildren();
+  for (const [k, title, icon] of SECTIONS) {
+    const b = el('button', k === settingsAt ? 'on' : '');
+    b.dataset.k = k;
+    const i = el('span', 'ic'); i.innerHTML = icon;
+    b.append(i, el('span', null, title));
+    b.onclick = () => settingsGo(k);
+    nav.append(b);
+  }
+  const set = (key, value) => post({ cmd: 'set', key, value });
+  let page, card;
+  const sec = (key, title) => {
+    page = el('section', 'page' + (key === settingsAt ? ' on' : '')); page.id = 's-' + key;
+    page.append(el('h3', null, title)); card = el('div', 'card'); page.append(card); list.append(page);
+  };
+  const sub = title => { page.append(el('h4', null, title)); card = el('div', 'card'); page.append(card); };
+  const note = text => { const r = el('div', 'set'); r.append(el('span', 't hint', text)); card.append(r); return r; };
+  const row = (label, hint, control) => {
+    const r = el('div', 'set'), t = el('span', 't', label);
+    if (hint) t.append(el('span', 'hint', hint));
+    r.append(t);
+    if (control) r.append(control);
+    card.append(r); return r;
+  };
+  const seg = (key, value, options) => {
+    const s = el('div', 'seg');
+    for (const [v, text] of options) {
+      const b = el('button', v === value ? 'on' : '', text);
+      b.onclick = () => set(key, v);
+      s.append(b);
+    }
+    return s;
+  };
+  const toggle = (on, f) => { const c = el('input', 'sw'); c.type = 'checkbox'; c.checked = on; c.onchange = () => f(c.checked); return c; };
+  const sw = (key, on) => {
+    const control = toggle(on, v => set(key, v));
+    control.disabled = !!o.privateWindow && ['passwords', 'autofill'].includes(key);
+    return control;
+  };
+  const pref = name => toggle(o.prefs[name], v => set('pref', { name, on: v }));
+  const btn = (text, onclick, disabled) => { const b = el('button', 'btn', text); b.onclick = onclick; b.disabled = !!disabled; return b; };
+  const group = (...items) => { const g = el('div', 'grp'); g.append(...items); return g; };
+  const sure = (text, done, label = 'Click again to confirm') => {
+    const b = btn(text, () => {
+      if (b.classList.contains('warn')) { done(); b.textContent = 'Done'; b.disabled = true; b.classList.remove('warn'); return; }
+      b.classList.add('warn'); b.textContent = label;
+      setTimeout(() => { if (b.classList.contains('warn')) { b.classList.remove('warn'); b.textContent = text; } }, 4000);
+    });
+    return b;
+  };
+  const clear = what => sure('Clear', () => set('clear', what), 'Click again to clear');
+  const open = url => { closePanel(); body.classList.remove('overlay'); set('open', url); };
+  const select = (options, value, onchange) => {
+    const s = el('select');
+    for (const [v, t] of options) { const opt = el('option', null, t); opt.value = v; opt.selected = v === value; s.append(opt); }
+    s.onchange = () => onchange(s.value);
+    return s;
+  };
+
+  sec('start', 'General');
+  row('On startup', o.startup === 'new' ? 'Pinned tabs are kept' : 'Tabs load when you click them',
+      seg('startup', o.startup, [['continue', 'Continue where I left off'], ['new', 'New tab']]));
+  row('Search engine', 'Used in the address bar',
+      select(o.engines.map(([n, u]) => [u, n]), o.engine, v => set('engine', v)));
+  sub('Import and export');
+  if (o.sources.length) row('From another browser', 'Bookmarks and history', group(...o.sources.map((label, i) => btn(label, () => set('import', 1000 + i)))));
+  row('From a file', 'A bookmarks .html file', btn('Choose file…', () => set('import', 40)));
+  row('Export', o.bookmarks + ' bookmarks · ' + o.history + ' history entries',
+      group(btn('Bookmarks', () => set('import', 41), !o.bookmarks), btn('History', () => set('import', 42), !o.history)));
+
+  sec('home', 'Home');
+  row('Show bookmarked websites', 'Your saved websites appear on every new tab', sw('home-shortcuts', o.home.show));
+  row('Icon size', 'Applies to all websites on Home', select([['32', 'Small'], ['48', 'Medium'], ['64', 'Large']], String(o.home.size), v => set('home-icon-size', Number(v))));
+  row('Show website names', 'Names are always available when you hover or use a screen reader', sw('home-labels', o.home.labels));
+  note('Add or edit websites on Home. Changes also update your bookmarks. Website icons load directly from saved sites; a letter appears when no icon is available. Private tabs keep their private start page.');
+
+  sec('appearance', 'Appearance');
+  row('Hide the tabs', 'Ctrl+S shows them again', sw('folded', o.folded));
+  row('Page zoom', 'Ctrl+plus and Ctrl+minus change one tab',
+      select([0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2].map(z => [String(z), Math.round(z * 100) + '%']),
+             String([0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2].find(z => Math.abs(z - o.zoom) < 0.001) ?? 1), v => set('zoom', parseFloat(v))));
+
+  sec('shields', 'Shields');
+  row('Block ads and trackers', 'Brave\'s engine and lists', sw('shields', o.shields));
+  row('Blocking level', 'Aggressive also blocks a site\'s own ads',
+      (() => { const s = el('div', 'seg');
+        for (const [v, t] of [[false, 'Standard'], [true, 'Aggressive']]) { const b = el('button', v === o.prefs.aggressive ? 'on' : '', t); b.onclick = () => set('pref', { name: 'aggressive', on: v }); s.append(b); }
+        return s; })());
+  row('Block cookie notices', 'Consent banners and pop-ups', sw('cookies', o.cookies));
+  row('Block fingerprinting', 'Canvas, audio and hardware details vary per session', pref('fingerprint'));
+  row('Upgrade to HTTPS', 'Falls back to http when a site has no https', pref('https'));
+  row('Remove tracking from links', 'fbclid, utm_source and the like', pref('query'));
+  row('Skip tracking redirects', 'Goes straight to where a link leads', pref('debounce'));
+  row('Send Global Privacy Control', 'Asks sites not to sell or share your data', pref('gpc'));
+  const when = o.updating ? 'Updating…' : o.updated ? 'Updated ' + new Date(o.updated * 1000).toLocaleString() : 'Not downloaded yet';
+  row('Filter lists', when + ' · refreshed every 4 days', btn('Update now', () => set('update', true), o.updating));
+  const listRows = (title, items) => {
+    if (!items.length) return;
+    sub(title);
+    for (const l of items) row(l.title, l.desc, toggle(l.on, v => set('list', { uuid: l.uuid, on: v })));
+  };
+  listRows('Optional lists', o.lists.filter(l => !l.regional));
+  listRows('Regional lists', o.lists.filter(l => l.regional));
+  if (o.off.length) {
+    sub('Sites with Shields down');
+    for (const h of o.off) row(h, null, btn('Remove', () => set('unshield', h)));
+  }
+
+  sec('privacy', 'Privacy');
+  if (o.privateWindow) note('This is a private window. Settings changes last only for this window. Your regular session is not replaced.');
+  row('Private window', 'Ctrl+Shift+N · every tab in the new window stays private', btn('Open private window', () => set('private-window', true)));
+  row('Private tab', 'A private tab in this window', btn('Open private tab', () => set('private-tab', true)));
+  note('Private browsing keeps visits and searches out of Brisklark history and session restore. Cookies and site data are separate from regular browsing. Close all private tabs in a session to end it. Downloads and anything you copy or save remain.');
+  sub('Network privacy');
+  note('Private mode does not hide websites from a Wi-Fi administrator or your internet provider. HTTPS encrypts searches and page content in transit, but site names and connection details may still be visible.');
+  note('To hide destinations from the local network, use a trusted VPN with a kill switch, or Tor Browser. Brisklark does not include a VPN and cannot verify that your connection is protected. A proxy alone does not guarantee encryption.');
+  row('VPN connection', 'Connect using your VPN app, or Windows VPN settings', btn('Windows VPN settings', () => set('winsettings', 'network-vpn')));
+  sub('Clear browsing data');
+  row('Browsing history', 'History and recently closed tabs', clear('history'));
+  row('Cookies and site data', 'Signs you out of websites', clear('cookies'));
+  row('Cached images and files', 'Pages may load slower once', clear('cache'));
+
+  sec('autofill', 'Passwords and autofill');
+  if (o.privateWindow) note('Password saving and form autofill stay off in private windows.');
+  row('Offer to save passwords', null, sw('passwords', o.passwords));
+  row('Save and fill addresses and forms', 'Names, addresses, phone numbers', sw('autofill', o.autofill));
+  row('Remove saved passwords and forms', 'Cleared with cookies and site data', btn('Privacy', () => settingsGo('privacy')));
+
+  sec('extensions', 'Extensions');
+  if (!o.extsOk) note(o.privateWindow ? 'Extensions are unavailable in private windows. Manage them in a regular window.' : 'This PC\'s WebView2 runtime is too old for extensions. Update Microsoft Edge WebView2 to use them.');
+  const link = el('input', 'txt'); link.placeholder = 'Chrome Web Store link'; link.spellcheck = false;
+  link.onkeydown = e => { if (e.key === 'Enter') set('ext-install', link.value); };
+  row('Install', o.installing ? 'Installing…' : 'Or open an extension\'s page and press Add to Brisklark',
+      group(link, btn('Install', () => set('ext-install', link.value), o.installing || !o.extsOk)));
+  row('Find extensions', null, group(btn('Chrome Web Store', () => open('https://chromewebstore.google.com/')),
+      btn('Load unpacked…', () => set('ext-unpacked', true), !o.extsOk)));
+  sub('Installed');
+  if (!o.exts.length) note('No extensions yet.');
+  for (const x of o.exts) {
+    const g = group();
+    if (x.popup || x.options) g.append(btn('Open', () => { closePanel(); body.classList.remove('overlay'); set('ext-open', x.id); }));
+    if (x.options) g.append(btn('Options', () => { closePanel(); body.classList.remove('overlay'); set('ext-options', x.id); }));
+    g.append(sure('Remove', () => set('ext-remove', x.id)), toggle(x.enabled, v => set('ext-enable', { id: x.id, on: v })));
+    row(x.name, null, g);
+  }
+
+  sec('downloads', 'Downloads');
+  row('Location', o.downloads || 'Downloads', btn('Change…', () => set('downloads', true)));
+  row('Show downloads', 'Ctrl+J', btn('Open', () => set('show-downloads', true)));
+
+  sec('languages', 'Languages');
+  row('Preferred language', 'Websites use it when they can · after a relaunch',
+      select([['', 'Same as Windows (' + navigator.language + ')'], ['en-US', 'English (US)'], ['en-GB', 'English (UK)'], ['af', 'Afrikaans'], ['de', 'Deutsch'], ['es', 'Español'], ['fr', 'Français'], ['it', 'Italiano'], ['nl', 'Nederlands'], ['pt-BR', 'Português (Brasil)'], ['pl', 'Polski'], ['tr', 'Türkçe'], ['ru', 'Русский'], ['ar', 'العربية'], ['hi', 'हिन्दी'], ['ja', '日本語'], ['ko', '한국어'], ['zh-CN', '中文 (简体)']],
+             o.language, v => set('language', v)));
+
+  sec('system', 'System');
+  row('Graphics acceleration', 'Turn off if pages flicker · after a relaunch', sw('gpu', o.gpu));
+  row('Proxy', 'Windows\' proxy settings apply', btn('Open', () => set('winsettings', 'network-proxy')));
+  row('Accessibility', 'Windows\' text size, contrast and captions apply', btn('Open', () => set('winsettings', 'easeofaccess')));
+  row('Relaunch Brisklark', 'Your tabs come back', btn('Relaunch', () => set('relaunch', true)));
+  row('Reset settings', 'Keeps tabs, bookmarks, history and extensions', sure('Reset', () => set('reset', true)));
+
+  sec('goodies', 'Goodies');
+  row('Copy as Markdown', 'Ctrl+Shift+M · the selection, or the whole page',
+      btn('Copy this page', () => set('copy-md', true), !o.live));
+  row('Duplicate tabs', o.dups ? o.dups + ' open more than once' : 'None open',
+      btn('Close duplicates', () => set('dedupe', true), !o.dups));
+  row('Parked tabs', o.parked ? o.parked + ' waiting, none loaded' : 'Nothing parked',
+      btn('Open list', () => set('parked', true), !o.parked));
+
+  sec('about', 'About Brisklark');
+  const logo = el('div', 'about');
+  const src = el('a', null, 'Source code');
+  src.onclick = () => open('https://github.com/Voltexs/brisklark');
+  const txt = el('div');
+  txt.append(el('div', 'name', 'Brisklark ' + o.version), el('div', 'hint', 'MIT licence · '), el('div', 'hint',
+    'Based on Search by Office Commun (MIT). Ad blocking: Brave\'s adblock-rust (MPL-2.0); filter lists by uBlock Origin, EasyList, Brave and others, under their own licences.'));
+  txt.children[1].append(src);
+  logo.append(txt); card.append(logo);
+
+  if (fresh) settingsGo(settingsAt); else list.scrollTop = keep;
+  if (!p.contains(document.activeElement)) { p.tabIndex = -1; p.focus(); }
+}
+pq.oninput = () => post({ cmd: 'panel', kind: panelKind, q: pq.value });
+pq.onkeydown = e => { if (e.key === 'Escape') { closePanel(); finish(); } };
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && panelKind) { closePanel(); finish(); } });
+// A click on the empty space around the box or a panel puts it away, as Esc does,
+// whether or not the box had the cursor.
+document.addEventListener('mousedown', e => {
+  if ($('bookmark-editor').open || !body.classList.contains('overlay') || e.target.closest('#box, #panel, #side, #private-start, #home')) return;
+  e.preventDefault();
+  closePanel(); finish();
+});
+
+// Empty parts of the tab row or sidebar hold the window, as a title bar would.
+const side = $('side');
+const holds = t => t === side || t === $('win') || t === $('tabs') || t === $('pins');
+side.addEventListener('mousedown', e => {
+  if (e.button !== 0) return;
+  if (e.clientY <= 4 && !body.classList.contains('overlay')) { e.preventDefault(); return post({ cmd: 'resize-top' }); }
+  if (holds(e.target) && e.detail === 1) { e.preventDefault(); post({ cmd: 'drag' }); }
+});
+side.addEventListener('dblclick', e => { if (holds(e.target)) post({ cmd: 'maximize' }); });
+$('w-min').onclick = () => post({ cmd: 'minimize' });
+$('w-max').onclick = () => post({ cmd: 'maximize' });
+$('w-close').onclick = () => post({ cmd: 'quit' });
+
+$('b-mark').onclick = () => post({ cmd: 'command', name: 'bookmark' });
+$('privacy-badge').onclick = () => post({ cmd: 'command', name: 'privacy' });
+$('private-info').onclick = () => post({ cmd: 'command', name: 'privacy' });
+$('b-shield').onclick = () => post({ cmd: 'command', name: 'shield' });
+$('b-menu').onclick = () => post({ cmd: 'command', name: 'menu' });
+$('b-ext').onclick = () => post({ cmd: 'command', name: 'extensions' });
+$('n-back').onclick = () => post({ cmd: 'command', name: 'back' });
+$('n-fwd').onclick = () => post({ cmd: 'command', name: 'forward' });
+$('n-reload').onclick = () => post({ cmd: 'command', name: S.loading ? 'stop' : 'reload' });
+$('addr').onclick = () => post({ cmd: 'command', name: 'field' });
+post({ cmd: 'ready' });
+</script>
+</body>
+</html>
