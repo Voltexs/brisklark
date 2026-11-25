@@ -347,7 +347,7 @@ select { font: inherit; color: var(--fg); background: var(--field); border: 1px 
 const $ = id => document.getElementById(id);
 const post = o => window.ipc.postMessage(JSON.stringify(o));
 const field = $('field'), sugg = $('sugg'), body = document.body;
-let S = { tabs: [] }, mode = 'here', items = [], sel = 0, listFor = '', panelKind = null, finishing = false;
+let S = { tabs: [] }, mode = 'here', items = [], sel = 0, listFor = '', canInline = false, panelKind = null, finishing = false;
 
 const hostOf = u => { try { return new URL(u).host; } catch { return ''; } };
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
@@ -458,7 +458,7 @@ function render(s) {
 }
 
 function focusField(o) {
-  mode = o.mode; closePanel(); finishing = false;
+  mode = o.mode; closePanel(); finishing = false; canInline = false;
   $('omni').classList.add('on');
   body.classList.toggle('overlay', o.overlay);
   field.placeholder = mode === 'tabs' ? 'Switch to tab…' : body.classList.contains('private') ? 'Private: search or enter address' : mode === 'new' ? 'New tab: search or enter address' : 'Search or enter address';
@@ -466,9 +466,17 @@ function focusField(o) {
   field.focus(); field.select();
   query();
 }
-function query() { post({ cmd: 'suggest', q: field.value, tabs: mode === 'tabs' }); }
-function suggest(list) {
+function query() { post({ cmd: 'suggest', q: field.value, tabs: mode === 'tabs', inline: canInline }); }
+function suggest(res) {
   if (document.activeElement !== field) return;
+  const list = Array.isArray(res) ? res : (res.items || []);
+  if (res && res.inline && canInline && field.value === res.q
+      && field.selectionStart === field.value.length && field.selectionEnd === field.value.length) {
+    const typed = field.value;
+    const completed = typed + res.inline.slice(typed.length);
+    field.value = completed;
+    field.setSelectionRange(typed.length, completed.length);
+  }
   items = list; sel = 0; listFor = field.value; sugg.replaceChildren();
   list.forEach((it, i) => {
     const li = el('li', i === sel ? 'on' : '');
@@ -487,7 +495,7 @@ function pick(it) {
   else return finish();
   reset();
 }
-function reset() { items = []; sugg.replaceChildren(); $('omni').classList.remove('on'); body.classList.remove('overlay'); finishing = true; field.blur(); finishing = false; }
+function reset() { items = []; canInline = false; sugg.replaceChildren(); $('omni').classList.remove('on'); body.classList.remove('overlay'); finishing = true; field.blur(); finishing = false; }
 // Leaving the field redraws nothing: a re-render here swaps the element the
 // mouse is over between press and release, and the click (a tab, +) is lost.
 function finish(cancel) { reset(); post({ cmd: 'done', cancel: !!cancel }); }
@@ -582,7 +590,13 @@ $('bookmark-delete').onclick = () => {
   post({ cmd: 'remove-bookmark', url: editedBookmark });
 };
 
-field.oninput = query;
+field.oninput = e => {
+  canInline = !e.isComposing
+    && (e.inputType === 'insertText' || e.inputType === 'insertCompositionText')
+    && field.selectionStart === field.value.length
+    && field.selectionEnd === field.value.length;
+  query();
+};
 // Switching to another window is not leaving the box.
 field.onblur = e => { if (e.relatedTarget?.closest('#home, #bookmark-editor')) return; if (!finishing && !panelKind && (document.hasFocus() || !body.classList.contains('overlay'))) finish(); };
 field.onkeydown = e => {
@@ -594,7 +608,7 @@ field.onkeydown = e => {
   } else if (e.key === 'Enter') { e.preventDefault(); pick(items[sel]); }
   else if (e.key === 'Escape') { e.preventDefault(); finish(true); }
 };
-field.onfocus = () => { if (!body.classList.contains('overlay') && mode !== 'tabs') { mode = 'here'; query(); } };
+field.onfocus = () => { if (!body.classList.contains('overlay') && mode !== 'tabs') { mode = 'here'; canInline = false; query(); } };
 
 // History, bookmarks and parked tabs
 const pq = $('pq');

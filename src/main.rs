@@ -231,6 +231,107 @@ pub(crate) fn host(url: &str) -> &str {
     rest.split(':').next().unwrap_or("")
 }
 
+fn authority(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let rest = rest.split(['/', '?', '#']).next().unwrap_or("");
+    rest.rsplit_once('@').map_or(rest, |(_, h)| h)
+}
+
+/// Best inline address-bar completion for what is typed so far.
+/// Returns `(display_completion, target_url)` where `display_completion` starts
+/// with `q` (ASCII case-insensitively) and is strictly longer than `q`.
+fn inline_completion(
+    q: &str,
+    bookmarks: &[Saved],
+    history: &[Visit],
+    tab_urls: &[&str],
+) -> Option<(String, String)> {
+    if q.is_empty() || q.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let q_low = q.to_ascii_lowercase();
+    let with_scheme = q_low.starts_with("http://") || q_low.starts_with("https://");
+    let q_after_scheme = if with_scheme {
+        q_low.split_once("://").map_or("", |(_, r)| r)
+    } else {
+        q_low.as_str()
+    };
+    if with_scheme && q_after_scheme.is_empty() {
+        return None;
+    }
+    let with_path = q_after_scheme.contains('/');
+    let keep_www = q_after_scheme.starts_with("www.");
+
+    // Map candidate display text (lowercased) -> (display, target_url, score, last)
+    let mut best: HashMap<String, (String, String, u64, u64)> = HashMap::new();
+    let mut consider = |url: &str, weight: u64, last: u64| {
+        let Some((scheme, rest)) = url.split_once("://") else { return };
+        if !matches!(scheme, "http" | "https") {
+            return;
+        }
+        let (display, target) = if with_path {
+            let candidate = if with_scheme {
+                url.to_string()
+            } else if keep_www {
+                rest.to_string()
+            } else {
+                rest.strip_prefix("www.").unwrap_or(rest).to_string()
+            };
+            let candidate = if q_low.ends_with('/') {
+                candidate
+            } else {
+                candidate.trim_end_matches('/').to_string()
+            };
+            (candidate, url.to_string())
+        } else {
+            let auth = authority(url);
+            if auth.is_empty() {
+                return;
+            }
+            let auth_low = auth.to_ascii_lowercase();
+            let shown_auth = if keep_www {
+                auth_low.as_str()
+            } else {
+                auth_low.strip_prefix("www.").unwrap_or(&auth_low)
+            };
+            let display = if with_scheme {
+                format!("{scheme}://{shown_auth}")
+            } else {
+                shown_auth.to_string()
+            };
+            let target = format!("{scheme}://{auth_low}");
+            (display, target)
+        };
+
+        let key = display.to_ascii_lowercase();
+        if !key.starts_with(&q_low) || display.len() <= q.len() {
+            return;
+        }
+        let entry = best.entry(key).or_insert_with(|| (display.clone(), target.clone(), 0, 0));
+        entry.2 = entry.2.saturating_add(weight);
+        if last >= entry.3 {
+            entry.3 = last;
+            if !entry.1.starts_with("https://") && target.starts_with("https://") {
+                entry.1 = target;
+            }
+        }
+    };
+
+    for v in history {
+        consider(&v.url, (v.visits as u64).max(1), v.last);
+    }
+    for b in bookmarks {
+        consider(&b.url, 5, 0);
+    }
+    for u in tab_urls {
+        consider(u, 1, 0);
+    }
+
+    best.into_values()
+        .max_by(|a, b| (a.2, a.3, std::cmp::Reverse(a.0.len())).cmp(&(b.2, b.3, std::cmp::Reverse(b.0.len()))))
+        .map(|(display, target, _, _)| (display, target))
+}
+
 fn encode(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
@@ -871,16 +972,29 @@ impl App {
         self.dirty = true;
     }
 
-    fn suggest(&self, q: &str, tabs_only: bool) {
-        let q = q.trim().to_lowercase();
+    fn suggest(&self, raw_q: &str, tabs_only: bool, allow_inline: bool) {
+        let q = raw_q.trim().to_lowercase();
         let hit = |title: &str, url: &str| title.to_lowercase().contains(&q) || url.to_lowercase().contains(&q);
+        let private = self.current().is_some_and(|t| t.private) || self.private_window;
+        let inline = if allow_inline && !tabs_only && !raw_q.is_empty() && raw_q == raw_q.trim() {
+            let tab_urls: Vec<&str> = self.tabs.iter()
+                .filter(|t| t.private == private)
+                .map(|t| t.url.as_str())
+                .collect();
+            inline_completion(raw_q, &self.state.bookmarks, &self.history, &tab_urls)
+        } else {
+            None
+        };
         let mut out: Vec<Value> = vec![];
         if !tabs_only && !q.is_empty() {
-            out.push(json!({"kind": "go", "title": q, "url": resolve(&q, &self.state.engine)}));
+            if let Some((ref display, ref target)) = inline {
+                out.push(json!({"kind": "go", "title": display, "url": target}));
+            } else {
+                out.push(json!({"kind": "go", "title": q, "url": resolve(&q, &self.state.engine)}));
+            }
         }
         // Tabs answer a query, or the tab switcher; never the tab you are on.
         if tabs_only || !q.is_empty() {
-            let private = self.current().is_some_and(|t| t.private) || self.private_window;
             for t in self.tabs.iter().filter(|t| t.private == private && Some(t.id) != self.active && hit(&t.title, &t.url))
                 .take(if tabs_only { 20 } else { 3 }) {
                 out.push(json!({"kind": "tab", "id": t.id, "title": t.title, "url": t.url, "private": t.private}));
@@ -898,7 +1012,11 @@ impl App {
             let fresh: Vec<&Visit> = found.into_iter().filter(|v| !out.iter().any(|o| o["url"] == v.url)).take(room).collect();
             out.extend(fresh.iter().map(|v| json!({"kind": "history", "title": v.title, "url": v.url})));
         }
-        self.eval("suggest", Value::Array(out));
+        self.eval("suggest", json!({
+            "q": raw_q,
+            "inline": inline.as_ref().map(|(d, _)| d),
+            "items": out,
+        }));
     }
 
     fn panel(&self, kind: &str, q: &str) {
@@ -1954,7 +2072,11 @@ impl App {
                 self.eval("bookmarkSaved", json!({"ok": true}));
                 self.render();
             }
-            "suggest" => self.suggest(&s("q"), m["tabs"].as_bool().unwrap_or(false)),
+            "suggest" => self.suggest(
+                &s("q"),
+                m["tabs"].as_bool().unwrap_or(false),
+                m["inline"].as_bool().unwrap_or(false),
+            ),
             "panel" => self.panel(&s("kind"), &s("q")),
             "unbookmark" => {
                 let url = s("url");
@@ -2455,5 +2577,52 @@ mod tests {
         assert!(!restored.home_labels);
         assert_eq!(restored.bookmarks[0].title, "New name");
         assert_eq!(restored.bookmarks[0].url, "https://changed.example/");
+    }
+
+    #[test]
+    fn inline_autocomplete_picks_most_visited_host_and_paths() {
+        let history = vec![
+            Visit { url: "https://www.youtube.com/watch?v=1".into(), title: "V1".into(), visits: 2, last: 10 },
+            Visit { url: "https://www.youtube.com/watch?v=2".into(), title: "V2".into(), visits: 2, last: 20 },
+            Visit { url: "https://yahoo.com/".into(), title: "Yahoo".into(), visits: 3, last: 15 },
+            Visit { url: "https://github.com/Voltexs/brisklark".into(), title: "Brisklark".into(), visits: 4, last: 30 },
+            Visit { url: "http://localhost:3000/app".into(), title: "Dev".into(), visits: 1, last: 5 },
+        ];
+        let bookmarks = vec![
+            Saved { url: "https://news.ycombinator.com/".into(), title: "HN".into(), ..Default::default() },
+        ];
+        // Aggregated YouTube visits (4) beat Yahoo (3)
+        assert_eq!(
+            inline_completion("y", &bookmarks, &history, &[]),
+            Some(("youtube.com".into(), "https://www.youtube.com".into()))
+        );
+        // Bookmarks autocomplete even with zero history visits
+        assert_eq!(
+            inline_completion("news", &bookmarks, &history, &[]),
+            Some(("news.ycombinator.com".into(), "https://news.ycombinator.com".into()))
+        );
+        // Path completion when a slash is typed
+        assert_eq!(
+            inline_completion("github.com/vol", &bookmarks, &history, &[]),
+            Some(("github.com/Voltexs/brisklark".into(), "https://github.com/Voltexs/brisklark".into()))
+        );
+        // Localhost with port
+        assert_eq!(
+            inline_completion("loc", &bookmarks, &history, &[]),
+            Some(("localhost:3000".into(), "http://localhost:3000".into()))
+        );
+        // Explicit www. and scheme prefixes
+        assert_eq!(
+            inline_completion("www.y", &bookmarks, &history, &[]),
+            Some(("www.youtube.com".into(), "https://www.youtube.com".into()))
+        );
+        assert_eq!(
+            inline_completion("https://g", &bookmarks, &history, &[]),
+            Some(("https://github.com".into(), "https://github.com".into()))
+        );
+        // Non-matching, exact match, whitespace, and non-http schemes return None
+        assert_eq!(inline_completion("youtube.com", &bookmarks, &history, &[]), None);
+        assert_eq!(inline_completion("y ", &bookmarks, &history, &[]), None);
+        assert_eq!(inline_completion("about", &bookmarks, &history, &["about:blank"]), None);
     }
 }
