@@ -7,14 +7,14 @@
   --bg: #f4f4f5; --fg: #18181b; --dim: #71717a; --hover: rgba(0,0,0,.055); --sel: #ffffff;
   --line: rgba(0,0,0,.09); --accent: #2563eb; --field: #ffffff; --card: #ffffff;
   --ring: rgba(37,99,235,.16);
-  --shadow: 0 12px 40px rgba(0,0,0,.16), 0 0 0 1px rgba(0,0,0,.06);
+  --shadow: 0 6px 20px rgba(0,0,0,.14), 0 0 0 1px rgba(0,0,0,.07);
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #1c1c1f; --fg: #ececee; --dim: #a1a1aa; --hover: rgba(255,255,255,.07); --sel: #2e2e33;
     --line: rgba(255,255,255,.09); --accent: #5b8def; --field: #2a2a2e; --card: #26262a;
     --ring: rgba(91,141,239,.22);
-    --shadow: 0 12px 40px rgba(0,0,0,.55), 0 0 0 1px rgba(255,255,255,.06);
+    --shadow: 0 6px 22px rgba(0,0,0,.48), 0 0 0 1px rgba(255,255,255,.08);
   }
 }
 * { box-sizing: border-box; }
@@ -43,6 +43,7 @@ body.home #side { z-index: 2; }
 body.home #panel { z-index: 3; }
 #home { display: none; position: absolute; inset: 72px 0 0; overflow-y: auto;
   padding: clamp(28px, 7vh, 72px) 24px 32px; background: var(--bg); }
+body.bbar #home { top: 100px; }
 body.home:not(.panel) #home { display: block; }
 .home-inner { max-width: 900px; margin: 0 auto; }
 .home-head { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; margin-bottom: 32px; }
@@ -86,8 +87,7 @@ body.home:not(.panel) #home { display: block; }
 #bookmark-delete { margin-right: auto; }
 #bookmark-delete[hidden] { display: none; }
 #field { width: 100%; height: 30px; border: 1px solid var(--accent); border-radius: 9px; padding: 0 12px;
-         background: var(--field); color: var(--fg); font: inherit; outline: none;
-         box-shadow: 0 0 0 3px var(--ring); }
+         background: var(--field); color: var(--fg); font: inherit; outline: none; }
 #sugg { list-style: none; margin: 0; padding: 4px; position: absolute; top: 34px; left: 0; right: 0;
         background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow);
         max-height: 62vh; overflow-y: auto; }
@@ -102,7 +102,27 @@ body.home:not(.panel) #home { display: block; }
 #side { display: flex; flex-flow: row wrap; align-content: flex-start; align-items: center;
   gap: 0 6px; padding: 0 0 0 8px; height: 72px; background: var(--bg); position: relative;
   box-shadow: inset 0 -1px 0 var(--line); }
+body.bbar #side { height: 100px; }
 #side::before { content: ''; order: 4; flex-basis: 100%; height: 0; } /* the line break between the rows */
+#loadbar { display: none; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; overflow: hidden; pointer-events: none; z-index: 4; }
+body.loading #loadbar { display: block; }
+#loadbar::after { content: ''; position: absolute; top: 0; bottom: 0; width: 32%; background: var(--accent);
+  animation: load-sweep 1.1s ease-in-out infinite; }
+@keyframes load-sweep { 0% { left: -32%; } 100% { left: 100%; } }
+#bbar { display: none; order: 8; flex: 0 0 100%; height: 28px; padding: 0 8px 0 0; align-items: center; gap: 2px;
+  overflow-x: auto; overflow-y: hidden; }
+#bbar::-webkit-scrollbar { display: none; }
+body.bbar #bbar { display: flex; }
+body.overlay.folded #bbar { display: none; }
+.bb-item { display: flex; align-items: center; gap: 6px; max-width: 160px; height: 22px; padding: 0 8px;
+  border: 0; border-radius: 6px; background: none; color: var(--fg); font: 12px inherit; cursor: pointer; flex: none; }
+.bb-item:hover { background: var(--hover); }
+.bb-item .icon { width: 14px; height: 14px; font-size: 8px; }
+.bb-item .t { font-size: 12px; }
+.bb-hint { color: var(--dim); font-size: 11.5px; padding: 0 6px; }
+#addr .zoom { flex: none; border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px;
+  background: var(--card); color: var(--dim); font: 11px inherit; cursor: pointer; }
+#addr .zoom:hover { color: var(--fg); background: var(--hover); }
 
 /* pinned tabs, the tab row, the window buttons */
 #pins { order: 1; display: flex; flex: none; height: 36px; align-items: center; gap: 2px; }
@@ -123,6 +143,10 @@ body.home:not(.panel) #home { display: block; }
 .tab:hover .x, .tab.active .x { visibility: visible; }
 .tab .x:hover { background: var(--hover); color: var(--fg); }
 .tab.shown:not(.active) { box-shadow: inset 0 0 0 1px var(--line); }
+.tab.dragging, .pin.dragging { opacity: .65; }
+.tab.detaching, .pin.detaching { opacity: .35; outline: 1px dashed var(--accent); }
+.tab.drop-before, .pin.drop-before { box-shadow: inset 2px 0 0 var(--accent); }
+.tab.drop-after, .pin.drop-after { box-shadow: inset -2px 0 0 var(--accent); }
 .icon { width: 16px; height: 16px; flex: none; border-radius: 4px; display: grid; place-items: center;
   font-size: 9px; font-weight: 600; background: var(--hover); color: var(--dim); }
 img.icon { background: none; object-fit: contain; }
@@ -223,6 +247,10 @@ body.overlay.panel #box { display: none; }
 .sm { width: 13px; height: 10px; flex: none; border: 1.5px solid var(--dim); border-radius: 2px;
       background: linear-gradient(90deg, transparent 42%, var(--dim) 42% 58%, transparent 58%); }
 .tab.shown:not(.active) { box-shadow: inset 0 0 0 1px var(--line); }
+.tab.dragging, .pin.dragging { opacity: .65; }
+.tab.detaching, .pin.detaching { opacity: .35; outline: 1px dashed var(--accent); }
+.tab.drop-before, .pin.drop-before { box-shadow: inset 2px 0 0 var(--accent); }
+.tab.drop-after, .pin.drop-after { box-shadow: inset -2px 0 0 var(--accent); }
 #b-shield { display: flex; align-items: center; justify-content: center; gap: 3px; }
 #b-shield .n { font: 600 10px "Segoe UI", sans-serif; }
 #b-shield.down { opacity: .45; }
@@ -262,9 +290,9 @@ select { font: inherit; color: var(--fg); background: var(--field); border: 1px 
 #panel.settings #snav { width: 232px; padding: 18px 10px; gap: 2px; border-right: 1px solid var(--line); background: var(--bg); }
 #panel.settings #snav::before { content: 'Settings'; font: 600 18px "Segoe UI Variable Display", "Segoe UI", sans-serif; padding: 4px 12px 14px; }
 #snav button { padding: 9px 12px; border-radius: 8px; color: var(--fg); }
-#snav button.on { background: var(--hover); color: var(--fg); font-weight: 600; box-shadow: inset 3px 0 0 var(--accent); }
+#snav button.on { background: var(--sel); color: var(--fg); font-weight: 600; }
 #snav .ic { color: var(--dim); }
-#snav button.on .ic { color: var(--accent); }
+#snav button.on .ic { color: var(--fg); }
 #panel.settings #plist { padding: 22px 32px 40px; }
 #plist .page { display: none; max-width: 760px; margin: 0 auto; }
 #plist .page.on { display: block; }
@@ -315,6 +343,8 @@ select { font: inherit; color: var(--fg); background: var(--field); border: 1px 
     <button id="b-ext" class="g" title="Extensions">&#xEA86;</button>
     <button id="b-menu" class="g" title="Menu (Alt+F)">&#xE712;</button>
   </div>
+  <div id="bbar"></div>
+  <div id="loadbar"></div>
 </div>
 <div id="panel"><h2 id="ptitle"></h2><input id="pq" placeholder="Filter" spellcheck="false"><div class="sbody"><div id="snav"></div><div id="plist"></div></div></div>
 <section id="private-start" aria-label="Private browsing">
@@ -326,7 +356,7 @@ select { font: inherit; color: var(--fg); background: var(--field); border: 1px 
 <main id="home" aria-labelledby="home-title">
   <div class="home-inner">
     <header class="home-head">
-      <div class="home-heading"><h1 id="home-title">Your places</h1><p id="home-caption">Your bookmarks, ready when you are.</p></div>
+      <div class="home-heading"><h1 id="home-title">Bookmarks</h1><p id="home-caption"></p></div>
       <div class="home-actions"><button class="btn" id="home-add">Add website</button><button class="btn" id="home-customize">Customize</button></div>
     </header>
     <div id="home-grid"></div>
@@ -373,10 +403,65 @@ function icon(t) {
   return img;
 }
 function wire(node, t) {
-  node.onclick = () => post({ cmd: 'select', id: t.id });
+  node.dataset.id = t.id;
+  node.dataset.pinned = t.pinned ? '1' : '0';
   node.onauxclick = e => { if (e.button === 1) post({ cmd: 'close', id: t.id }); };
   node.oncontextmenu = e => { e.preventDefault(); post({ cmd: 'tabmenu', id: t.id }); };
   node.title = `${t.title}\n${t.url}${t.private ? '\nPrivate' : ''}${t.split ? '\nIn a split view' : ''}`;
+  node.onpointerdown = e => {
+    if (e.button !== 0 || e.target.closest('button')) return;
+    e.preventDefault();
+    const startX = e.clientX, startY = e.clientY;
+    let dragging = false, detached = false, dropTo = null;
+    const groupSel = t.pinned ? '#pins .pin' : '#tabs .tab';
+    const baseOffset = t.pinned ? 0 : S.tabs.filter(x => x.pinned).length;
+    const clearDrop = () => document.querySelectorAll('.drop-before, .drop-after').forEach(el => el.classList.remove('drop-before', 'drop-after'));
+    node.setPointerCapture(e.pointerId);
+    const onMove = ev => {
+      if (!dragging && Math.hypot(ev.clientX - startX, ev.clientY - startY) > 6) {
+        dragging = true;
+        node.classList.add('dragging');
+      }
+      if (!dragging) return;
+      detached = ev.clientY > 56 || ev.clientY < -20 || ev.clientX < -30 || ev.clientX > window.innerWidth + 30;
+      node.classList.toggle('detaching', detached);
+      clearDrop();
+      dropTo = null;
+      if (detached) return;
+      const peers = [...document.querySelectorAll(groupSel)];
+      if (peers.length < 2) return;
+      const fromIdx = peers.indexOf(node);
+      for (let i = 0; i < peers.length; i++) {
+        const r = peers[i].getBoundingClientRect();
+        if (ev.clientX < r.left + r.width / 2) {
+          if (i !== fromIdx && i !== fromIdx + 1) {
+            peers[i].classList.add('drop-before');
+            dropTo = baseOffset + (i > fromIdx ? i - 1 : i);
+          }
+          return;
+        }
+      }
+      if (fromIdx !== peers.length - 1) {
+        peers[peers.length - 1].classList.add('drop-after');
+        dropTo = baseOffset + peers.length - 1;
+      }
+    };
+    const finishDrag = ev => {
+      node.removeEventListener('pointermove', onMove);
+      node.removeEventListener('pointerup', finishDrag);
+      node.removeEventListener('pointercancel', finishDrag);
+      if (node.hasPointerCapture(e.pointerId)) node.releasePointerCapture(e.pointerId);
+      node.classList.remove('dragging', 'detaching');
+      clearDrop();
+      if (ev.type !== 'pointerup') return;
+      if (!dragging) post({ cmd: 'select', id: t.id });
+      else if (detached) post({ cmd: 'detach', id: t.id, x: Math.round(ev.screenX), y: Math.round(ev.screenY) });
+      else if (dropTo !== null) post({ cmd: 'reorder', id: t.id, to: dropTo });
+    };
+    node.addEventListener('pointermove', onMove);
+    node.addEventListener('pointerup', finishDrag);
+    node.addEventListener('pointercancel', finishDrag);
+  };
 }
 function sound(t) {
   const b = el('button', 'snd g' + (t.muted ? ' muted' : ''));
@@ -399,6 +484,29 @@ function render(s) {
   // put away must not stay drawn in the strip.
   if (!s.overlay && body.classList.contains('overlay')) { closePanel(); items = []; sugg.replaceChildren(); $('omni').classList.remove('on'); body.classList.remove('overlay'); }
   body.classList.toggle('folded', !!s.folded);
+  body.classList.toggle('bbar', !!s.bookmarksBar);
+  body.classList.toggle('loading', !!s.loading);
+  const bbar = $('bbar');
+  if (s.bookmarksBar) {
+    bbar.replaceChildren();
+    const list = s.bookmarks || [];
+    if (!list.length) bbar.append(el('span', 'bb-hint', 'Star a page to add it to the bookmarks bar.'));
+    for (const bm of list) {
+      const b = el('button', 'bb-item');
+      b.title = `${bm.title || bm.url}\n${bm.url}`;
+      b.append(icon(bm), el('span', 't', bm.title || hostOf(bm.url) || bm.url));
+      const openBm = e => {
+        if (e.button !== 0 && e.button !== 1) return;
+        e.preventDefault();
+        post({ cmd: 'go', text: bm.url, mode: e.button === 1 || e.ctrlKey || e.metaKey ? 'new' : 'here' });
+      };
+      b.onclick = openBm; b.onauxclick = openBm;
+      b.oncontextmenu = e => { e.preventDefault(); editBookmark(bm); };
+      bbar.append(b);
+    }
+  } else if (bbar.childElementCount) {
+    bbar.replaceChildren();
+  }
   const pins = $('pins'), tabs = $('tabs');
   pins.replaceChildren(); tabs.replaceChildren();
   for (const t of s.tabs) {
@@ -426,16 +534,25 @@ function render(s) {
   rl.innerHTML = s.loading ? '&#xE711;' : '&#xE72C;';
   rl.title = s.loading ? 'Stop (Esc)' : 'Reload (F5)';
   rl.disabled = !s.live;
-  const cur = s.tabs.find(t => t.active), u = cur && cur.url !== 'about:blank' ? cur.url : '';
+  const cur = s.tabs.find(t => t.active), u = cur && cur.url !== 'about:blank' ? cur.url : '', draft = cur && cur.draft ? cur.draft : '';
   const addr = $('addr'), lock = addr.querySelector('.lock'), text = addr.querySelector('.u');
-  lock.innerHTML = /^https:/.test(u) ? '&#xE72E;' : u ? '&#xE946;' : '&#xE721;';
-  lock.title = /^https:/.test(u) ? 'HTTPS encrypts page content. Your network may still see the site you connect to.' : u ? 'Not secure' : '';
+  lock.innerHTML = draft ? '&#xE721;' : /^https:/.test(u) ? '&#xE72E;' : u ? '&#xE946;' : '&#xE721;';
+  lock.title = draft ? '' : /^https:/.test(u) ? 'HTTPS encrypts page content. Your network may still see the site you connect to.' : u ? 'Not secure' : '';
   text.replaceChildren();
-  if (u) {
+  if (draft) {
+    text.append(el('span', 'h', draft));
+  } else if (u) {
     let h = hostOf(u), rest = u.replace(/^[a-z]+:\/\//, '').slice(h.length);
     if (!h) { h = u; rest = ''; }
     text.append(el('span', 'h', h.replace(/^www\./, '')), el('span', 'p', rest === '/' ? '' : rest));
   } else text.append(el('span', 'p', 'Search or enter address'));
+  addr.querySelector('.zoom')?.remove();
+  if (s.live && s.zoom && s.zoom !== 100) {
+    const z = el('button', 'zoom', s.zoom + '%');
+    z.title = 'Zoom level — click to reset to 100% (Ctrl+0)';
+    z.onclick = e => { e.stopPropagation(); post({ cmd: 'command', name: 'zoom-reset' }); };
+    addr.append(z);
+  }
   addr.querySelector('.store')?.remove();
   if (s.store) {
     const b = el('button', 'store', s.installing ? 'Adding…' : 'Add to Brisklark');
@@ -452,7 +569,7 @@ function render(s) {
   sh.title = s.shields ? `Shields up: ${s.blocked} blocked on this page` : 'Shields down for this page';
   if (document.activeElement !== field) {
     const a = s.tabs.find(t => t.active);
-    field.value = a && a.url !== 'about:blank' ? hostOf(a.url).replace(/^www\./, '') || a.url : '';
+    field.value = a && a.draft ? a.draft : a && a.url !== 'about:blank' ? hostOf(a.url).replace(/^www\./, '') || a.url : '';
     field.placeholder = privateMode ? 'Private: search or enter address' : 'Search or enter address';
   }
 }
@@ -463,10 +580,22 @@ function focusField(o) {
   body.classList.toggle('overlay', o.overlay);
   field.placeholder = mode === 'tabs' ? 'Switch to tab…' : body.classList.contains('private') ? 'Private: search or enter address' : mode === 'new' ? 'New tab: search or enter address' : 'Search or enter address';
   field.value = o.text || '';
-  field.focus(); field.select();
+  field.focus();
+  if (o.hasDraft) field.setSelectionRange(field.value.length, field.value.length);
+  else field.select();
   query();
 }
 function query() { post({ cmd: 'suggest', q: field.value, tabs: mode === 'tabs', inline: canInline }); }
+function renderSuggItem(it, i) {
+  const li = el('li', i === sel ? 'on' : '');
+  const ic = it.kind === 'go' ? el('span', 'kind', '→')
+    : it.kind === 'search' ? (() => { const s = el('span', 'kind g'); s.innerHTML = '&#xE721;'; return s; })()
+    : icon(it);
+  li.append(ic, el('span', 't', it.kind === 'go' ? it.url : (it.title || it.url)));
+  if (it.kind !== 'go' && it.kind !== 'search') li.append(el('span', 'u', it.kind === 'tab' ? 'Switch to tab' : hostOf(it.url)));
+  li.onmousedown = e => { e.preventDefault(); pick(it); };
+  sugg.append(li);
+}
 function suggest(res) {
   if (document.activeElement !== field) return;
   const list = Array.isArray(res) ? res : (res.items || []);
@@ -478,18 +607,27 @@ function suggest(res) {
     field.setSelectionRange(typed.length, completed.length);
   }
   items = list; sel = 0; listFor = field.value; sugg.replaceChildren();
-  list.forEach((it, i) => {
-    const li = el('li', i === sel ? 'on' : '');
-    li.append(it.kind === 'go' ? el('span', 'kind', '→') : icon(it), el('span', 't', it.kind === 'go' ? it.url : (it.title || it.url)));
-    if (it.kind !== 'go') li.append(el('span', 'u', it.kind === 'tab' ? 'Switch to tab' : hostOf(it.url)));
-    li.onmousedown = e => { e.preventDefault(); pick(it); };
-    sugg.append(li);
-  });
+  list.forEach((it, i) => renderSuggItem(it, i));
+}
+function webSuggest(res) {
+  if (document.activeElement !== field || mode === 'tabs') return;
+  const typed = field.selectionStart !== field.selectionEnd ? field.value.slice(0, field.selectionStart) : field.value;
+  if (typed !== res.q) return;
+  const existing = new Set(items.map(it => (it.title || '').toLowerCase()));
+  for (const text of (res.items || [])) {
+    if (existing.has(text.toLowerCase())) continue;
+    existing.add(text.toLowerCase());
+    const it = { kind: 'search', title: text, url: text };
+    const idx = items.length;
+    items.push(it);
+    renderSuggItem(it, idx);
+  }
 }
 function pick(it) {
   // The list may belong to text that has since changed: only a tab picked from
   // the list for what is typed now wins over the text itself.
   if (it && it.kind === 'tab' && field.value === listFor) post({ cmd: 'select', id: it.id });
+  else if (it && it.kind === 'search' && field.value === listFor) post({ cmd: 'go', text: it.title, mode });
   else if (it && it.kind !== 'go' && field.value === listFor) post({ cmd: 'go', text: it.url, mode });
   else if (field.value.trim()) post({ cmd: 'go', text: field.value, mode });
   else return finish();
@@ -520,7 +658,7 @@ function renderHome(home) {
   grid.style.setProperty('--site-size', size + 'px');
   grid.style.setProperty('--tile-size', (size + 72) + 'px');
   grid.classList.toggle('no-labels', !home.labels);
-  $('home-caption').textContent = home.show ? 'Your bookmarks, ready when you are.' : 'Saved websites are hidden. Turn them on in Customize.';
+  $('home-caption').textContent = home.show ? '' : 'Saved websites are hidden. Turn them on in Customize.';
   $('home-empty').hidden = !home.show || home.bookmarks.length > 0;
   if (home.show) for (const bookmark of home.bookmarks) {
     const name = bookmark.title || hostOf(bookmark.url) || bookmark.url;
@@ -595,6 +733,7 @@ field.oninput = e => {
     && (e.inputType === 'insertText' || e.inputType === 'insertCompositionText')
     && field.selectionStart === field.value.length
     && field.selectionEnd === field.value.length;
+  if (mode === 'here') post({ cmd: 'draft', text: field.value });
   query();
 };
 // Switching to another window is not leaving the box.
@@ -729,6 +868,7 @@ function settings(o) {
       seg('startup', o.startup, [['continue', 'Continue where I left off'], ['new', 'New tab']]));
   row('Search engine', 'Used in the address bar',
       select(o.engines.map(([n, u]) => [u, n]), o.engine, v => set('engine', v)));
+  row('Search suggestions', 'Show live search suggestions as you type (off in private tabs)', sw('search-suggestions', o.searchSuggestions));
   sub('Import and export');
   if (o.sources.length) row('From another browser', 'Bookmarks and history', group(...o.sources.map((label, i) => btn(label, () => set('import', 1000 + i)))));
   row('From a file', 'A bookmarks .html file', btn('Choose file…', () => set('import', 40)));
@@ -742,6 +882,7 @@ function settings(o) {
   note('Add or edit websites on Home. Changes also update your bookmarks. Website icons load directly from saved sites; a letter appears when no icon is available. Private tabs keep their private start page.');
 
   sec('appearance', 'Appearance');
+  row('Show bookmarks bar', 'One-click bookmarks below the address bar', sw('bookmarks-bar', o.bookmarksBar));
   row('Hide the tabs', 'Ctrl+S shows them again', sw('folded', o.folded));
   row('Page zoom', 'Ctrl+plus and Ctrl+minus change one tab',
       select([0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2].map(z => [String(z), Math.round(z * 100) + '%']),
@@ -882,6 +1023,12 @@ $('n-back').onclick = () => post({ cmd: 'command', name: 'back' });
 $('n-fwd').onclick = () => post({ cmd: 'command', name: 'forward' });
 $('n-reload').onclick = () => post({ cmd: 'command', name: S.loading ? 'stop' : 'reload' });
 $('addr').onclick = () => post({ cmd: 'command', name: 'field' });
+$('tabs').addEventListener('wheel', e => {
+  if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+    e.preventDefault();
+    $('tabs').scrollLeft += e.deltaY;
+  }
+}, { passive: false });
 post({ cmd: 'ready' });
 </script>
 </body>

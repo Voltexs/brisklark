@@ -19,16 +19,16 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tao::{
-    dpi::LogicalSize,
+    dpi::{LogicalPosition as TaoLogicalPosition, LogicalSize},
     event::{ElementState, Event, MouseButton, StartCause, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
     platform::windows::{IconExtWindows, WindowBuilderExtWindows, WindowExtWindows},
-    window::{CursorIcon, Fullscreen, Icon, ResizeDirection, Theme, Window, WindowBuilder},
+    window::{CursorIcon, Fullscreen, Icon, Theme, Window, WindowBuilder},
 };
 use menu::M;
 use webview2_com::{
     take_pwstr, AcceleratorKeyPressedEventHandler, ClearBrowsingDataCompletedHandler, ContainsFullScreenElementChangedEventHandler,
-    FaviconChangedEventHandler, FocusChangedEventHandler, ShowSaveAsUICompletedHandler,
+    FaviconChangedEventHandler, FocusChangedEventHandler, ShowSaveAsUICompletedHandler, ZoomFactorChangedEventHandler,
     IsDocumentPlayingAudioChangedEventHandler, IsMutedChangedEventHandler, Microsoft::Web::WebView2::Win32::*,
 };
 use windows::{
@@ -42,6 +42,7 @@ use wry::{
 };
 
 const BAR: f64 = 72.0; // tabs across the top: the tab row and the toolbar under it
+const BBAR: f64 = 28.0; // optional bookmarks bar under the toolbar
 const HISTORY_CAP: usize = 5000;
 const BLANK: &str = "about:blank"; // a new tab nobody has typed into yet
 const GAP: f64 = 6.0; // the divider between the two pages of a split view
@@ -79,6 +80,8 @@ struct State {
     bookmarks: Vec<Saved>,
     parked: Vec<Saved>,
     folded: bool,
+    bookmarks_bar: bool,
+    search_suggestions: bool,
     home_shortcuts: bool,
     home_icon_size: u32,
     home_labels: bool,
@@ -106,6 +109,8 @@ impl Default for State {
             bookmarks: vec![],
             parked: vec![],
             folded: false,
+            bookmarks_bar: false,
+            search_suggestions: true,
             home_shortcuts: true,
             home_icon_size: 48,
             home_labels: true,
@@ -171,6 +176,93 @@ pub(crate) fn dir(var: &str) -> PathBuf {
 /// share one, and this keeps its cookies and cache away from the normal window.
 fn private_dir() -> PathBuf {
     dir("LOCALAPPDATA").join("Private")
+}
+
+fn windows_dir() -> PathBuf {
+    dir("LOCALAPPDATA").join("Windows")
+}
+
+#[derive(Serialize, Deserialize)]
+struct WinInfo {
+    pid: u32,
+    hwnd: isize,
+    private: bool,
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+
+#[derive(Serialize, Deserialize)]
+struct TabDrop {
+    url: String,
+    draft: Option<String>,
+    private: bool,
+}
+
+fn sweep_windows() {
+    let Ok(entries) = fs::read_dir(windows_dir()) else { return };
+    let me = std::process::id();
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let pid = name
+            .strip_prefix("drop-")
+            .and_then(|s| s.split('-').next())
+            .or_else(|| name.strip_suffix(".json"))
+            .and_then(|s| s.parse::<u32>().ok());
+        if pid.map_or(true, |p| p != me && !process_alive(p)) {
+            let _ = fs::remove_file(e.path());
+        }
+    }
+}
+
+fn find_drop_target(x: i32, y: i32, private: bool) -> Option<WinInfo> {
+    let me = std::process::id();
+    let entries = fs::read_dir(windows_dir()).ok()?;
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with("drop-") || !name.ends_with(".json") {
+            continue;
+        }
+        let Ok(bytes) = fs::read(e.path()) else { continue };
+        let Ok(info) = serde_json::from_slice::<WinInfo>(&bytes) else { continue };
+        if info.pid == me || info.private != private || !process_alive(info.pid) {
+            continue;
+        }
+        if x >= info.left && x <= info.right && y >= info.top - 20 && y <= info.top + 140 {
+            return Some(info);
+        }
+    }
+    None
+}
+
+fn suggest_url(engine: &str, q: &str) -> String {
+    let enc = encode(q);
+    if engine.contains("google.com") {
+        format!("https://suggestqueries.google.com/complete/search?client=firefox&q={enc}")
+    } else if engine.contains("bing.com") {
+        format!("https://api.bing.com/osjson.aspx?query={enc}")
+    } else if engine.contains("ecosia.org") {
+        format!("https://ac.ecosia.org/autocomplete?q={enc}&type=list")
+    } else {
+        format!("https://duckduckgo.com/ac/?q={enc}&type=list")
+    }
+}
+
+fn parse_web_suggestions(body: &str) -> Vec<String> {
+    let Ok(v) = serde_json::from_str::<Value>(body) else { return vec![] };
+    v.get(1)
+        .and_then(|a| a.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|x| x.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .take(5)
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn process_alive(pid: u32) -> bool {
@@ -387,6 +479,7 @@ enum Cmd {
     Field,    // Ctrl+L
     Switch,   // Ctrl+K
     NewTab,   // Ctrl+T
+    NewWindow, // Ctrl+N
     Private,
     PrivateWindow, // Ctrl+Shift+N
     Close,    // Ctrl+W
@@ -426,6 +519,7 @@ fn shortcut(vk: u32, ctrl: bool, shift: bool, alt: bool) -> Option<Cmd> {
         ('L', false) => Field,
         ('K', false) => Switch,
         ('T', false) => NewTab,
+        ('N', false) => NewWindow,
         ('N', true) => PrivateWindow,
         ('W', false) => Close,
         ('T', true) => Reopen,
@@ -490,6 +584,9 @@ enum Ev {
     Shield(Option<shield::Compiled>), // fresh lists (None: download failed)
     Audio(u32, bool, bool),                 // playing, muted
     Icon(u32, String),                      // the page's favicon address
+    Zoom(u32),                              // page zoom changed
+    WebSuggest(String, Vec<String>),        // live search suggestions for query
+    Attach(String, Option<String>, bool),   // tab dragged in from another window
     Focused(u32),
     Ubo(String), // uBO's scriptlets, read by the hidden page
     PageFull(bool), // a page went full screen (a video's own button) or left it
@@ -502,6 +599,7 @@ struct Tab {
     id: u32,
     url: String,
     title: String,
+    draft: Option<String>, // unsent text typed in the address bar for this tab
     pinned: bool,
     private: bool,
     view: Option<WebView>, // None until first shown: restored tabs cost nothing
@@ -517,6 +615,7 @@ struct Tab {
 fn hook_tab(view: &WebView, id: u32, proxy: EventLoopProxy<Ev>) {
     let focus = proxy.clone();
     let icon = proxy.clone();
+    let zoom = proxy.clone();
     // A video's own full-screen button: the window goes full screen with it.
     let full = proxy.clone();
     unsafe {
@@ -575,6 +674,13 @@ fn hook_tab(view: &WebView, id: u32, proxy: EventLoopProxy<Ev>) {
             })),
             &mut token,
         );
+        let _ = view.controller().add_ZoomFactorChanged(
+            &ZoomFactorChangedEventHandler::create(Box::new(move |_, _| {
+                let _ = zoom.send_event(Ev::Zoom(id));
+                Ok(())
+            })),
+            &mut token,
+        );
     }
 }
 
@@ -615,7 +721,9 @@ struct App {
     last_save: Instant,
     quit: bool,
     private_window: bool,
+    secondary_window: bool,
     private_profile: String,
+    suggest_gen: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 fn private_profile_name() -> String {
@@ -655,13 +763,18 @@ impl App {
         self.current().is_none_or(|t| t.url == BLANK)
     }
 
+    fn bar_height(&self) -> f64 {
+        if self.state.bookmarks_bar { BAR + BBAR } else { BAR }
+    }
+
     /// Where pages go: x, y, width, height in logical pixels.
     fn page_area(&self) -> (f64, f64, f64, f64) {
         let s = self.window.inner_size().to_logical::<f64>(self.window.scale_factor());
         if self.state.folded || self.full {
             (0.0, 0.0, s.width, s.height)
         } else {
-            (0.0, BAR, s.width, s.height - BAR)
+            let bar = self.bar_height();
+            (0.0, bar, s.width, s.height - bar)
         }
     }
     fn page_rect(&self) -> Rect {
@@ -671,12 +784,13 @@ impl App {
 
     fn layout(&mut self) {
         let s = self.window.inner_size().to_logical::<f64>(self.window.scale_factor());
+        let bar = self.bar_height();
         let chrome = if self.overlay || self.on_start() {
             rect(0.0, 0.0, s.width, s.height)
         } else if self.state.folded || self.full {
             rect(0.0, 0.0, 0.0, 0.0)
         } else {
-            rect(0.0, 0.0, s.width, BAR)
+            rect(0.0, 0.0, s.width, bar)
         };
         let _ = self.chrome.set_bounds(chrome);
         let _ = self.chrome.set_visible(self.overlay || self.on_start() || !(self.state.folded || self.full));
@@ -774,6 +888,11 @@ impl App {
             }
             hook_keys(&view, self.proxy.clone());
             hook_tab(&view, id, self.proxy.clone());
+            unsafe {
+                if let Ok(settings) = view.webview().Settings() {
+                    let _ = settings.SetIsStatusBarEnabled(true);
+                }
+            }
             shield::attach(&view, self.shield.clone(), page);
             self.apply_profile(&view);
             if (self.state.zoom - 1.0).abs() > 0.001 {
@@ -815,7 +934,7 @@ impl App {
         self.next += 1;
         let title = if url == BLANK { if private { "New Private Tab" } else { "New Tab" }.into() } else { url.clone() };
         let tab = Tab {
-            id, title, url, pinned: false, private, view: None,
+            id, title, url, draft: None, pinned: false, private, view: None,
             page: Default::default(), audio: false, muted: false, partner: None, loading: false, icon: String::new(),
         };
         let pins = self.tabs.iter().filter(|t| t.pinned).count();
@@ -826,20 +945,24 @@ impl App {
     }
 
     fn close(&mut self, id: u32) {
+        self.close_tab(id, true);
+    }
+
+    fn close_tab(&mut self, id: u32, record_closed: bool) {
         let Some(i) = self.idx(id) else { return };
         let tab = self.tabs.remove(i); // dropping the view frees its page
         self.shown.retain(|&s| s != id);
         if let Some(p) = tab.partner.and_then(|p| self.idx(p)) {
             self.tabs[p].partner = None;
         }
-        if !tab.private && tab.url != BLANK {
+        if record_closed && !tab.private && tab.url != BLANK {
             self.closed.push(Saved { url: tab.url, title: tab.title, ..Default::default() });
         }
         if tab.private && !self.tabs.iter().any(|t| t.private) {
             // A later private session must never reuse the old session's cookies.
             self.private_profile = private_profile_name();
         }
-        if self.private_window && self.tabs.is_empty() {
+        if (self.private_window || self.secondary_window || !record_closed) && self.tabs.is_empty() {
             self.quit = true;
             return;
         }
@@ -855,6 +978,93 @@ impl App {
         self.render();
     }
 
+    fn set_draft(&mut self, text: String) {
+        if let Some(i) = self.active.and_then(|id| self.idx(id)) {
+            self.tabs[i].draft = if text.is_empty() { None } else { Some(text) };
+        }
+    }
+
+    fn reorder(&mut self, id: u32, to: usize) {
+        let Some(from) = self.idx(id) else { return };
+        let pinned = self.tabs[from].pinned;
+        let pins = self.tabs.iter().filter(|t| t.pinned).count();
+        let (lo, hi) = if pinned { (0, pins.saturating_sub(1)) } else { (pins, self.tabs.len().saturating_sub(1)) };
+        if lo >= hi { return; }
+        let to = to.clamp(lo, hi);
+        if from == to { return; }
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
+        self.dirty = true;
+        self.layout();
+        self.render();
+    }
+
+    fn register_window(&self) {
+        let scale = self.window.scale_factor();
+        let Ok(pos) = self.window.outer_position() else { return };
+        let size = self.window.outer_size();
+        let left = (pos.x as f64 / scale).round() as i32;
+        let top = (pos.y as f64 / scale).round() as i32;
+        let right = left + (size.width as f64 / scale).round() as i32;
+        let bottom = top + (size.height as f64 / scale).round() as i32;
+        let info = WinInfo {
+            pid: std::process::id(),
+            hwnd: self.window.hwnd(),
+            private: self.private_window,
+            left, top, right, bottom,
+        };
+        let d = windows_dir();
+        let _ = fs::create_dir_all(&d);
+        let tmp = d.join(format!("{}.json.tmp", info.pid));
+        if fs::write(&tmp, serde_json::to_vec(&info).unwrap_or_default()).is_ok() {
+            let _ = fs::rename(tmp, d.join(format!("{}.json", info.pid)));
+        }
+    }
+
+    fn detach(&mut self, id: u32, x: Option<i32>, y: Option<i32>) {
+        let Some(i) = self.idx(id) else { return };
+        let url = self.tabs[i].url.clone();
+        let private = self.tabs[i].private || self.private_window;
+        let draft = self.tabs[i].draft.clone();
+        // If dropped onto another Brisklark window's top strip, merge the tab into it
+        // (works even from a 1-tab window, closing this window cleanly).
+        if let (Some(x), Some(y)) = (x, y) {
+            if let Some(target) = find_drop_target(x, y, private) {
+                let d = windows_dir();
+                let _ = fs::create_dir_all(&d);
+                let ts = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+                let drop_file = TabDrop { url: url.clone(), draft: draft.clone(), private };
+                let tmp = d.join(format!("drop-{}-{ts}.tmp", target.pid));
+                if fs::write(&tmp, serde_json::to_vec(&drop_file).unwrap_or_default()).is_ok() {
+                    let _ = fs::rename(tmp, d.join(format!("drop-{}-{ts}.json", target.pid)));
+                    unsafe {
+                        use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::SetForegroundWindow};
+                        let _ = SetForegroundWindow(HWND(target.hwnd as _));
+                    }
+                    self.close_tab(id, false);
+                    return;
+                }
+            }
+        }
+        // Only tear off into a brand-new window if this window has another tab left.
+        if self.tabs.len() <= 1 { return; }
+        let result = std::env::current_exe().and_then(|exe| {
+            let mut cmd = std::process::Command::new(exe);
+            cmd.arg("--new-window");
+            if private { cmd.arg("--private"); }
+            if url != BLANK { cmd.arg("--url").arg(&url); }
+            if let Some(d) = &draft { cmd.arg("--draft").arg(d); }
+            if let (Some(x), Some(y)) = (x, y) {
+                cmd.arg("--x").arg(x.to_string()).arg("--y").arg(y.to_string());
+            }
+            cmd.spawn()
+        });
+        match result {
+            Ok(_) => self.close_tab(id, false),
+            Err(e) => self.message("New window could not open", &e.to_string()),
+        }
+    }
+
     fn go(&mut self, text: &str, new: bool, private: bool) {
         if text.trim().is_empty() {
             return;
@@ -864,6 +1074,7 @@ impl App {
             Some(id) => {
                 let i = self.idx(id).unwrap();
                 self.tabs[i].url = url.clone();
+                self.tabs[i].draft = None;
                 match &self.tabs[i].view {
                     Some(v) => {
                         let _ = v.load_url(&url);
@@ -890,7 +1101,7 @@ impl App {
         let tabs: Vec<Value> = self
             .tabs
             .iter()
-            .map(|t| json!({"id": t.id, "title": t.title, "url": t.url, "pinned": t.pinned,
+            .map(|t| json!({"id": t.id, "title": t.title, "url": t.url, "draft": t.draft, "pinned": t.pinned,
                             "private": t.private, "active": Some(t.id) == self.active,
                             "shown": self.shown.contains(&t.id), "split": t.partner.is_some(),
                             "audio": t.audio, "muted": t.muted, "icon": t.icon}))
@@ -912,8 +1123,11 @@ impl App {
             json!({"bookmarks": self.state.bookmarks, "show": self.state.home_shortcuts,
                    "size": self.state.home_icon_size, "labels": self.state.home_labels})
         });
+        let zoom = (self.zoom() * 100.0).round() as u32;
+        let bbar_items = if self.state.bookmarks_bar { Some(&self.state.bookmarks) } else { None };
         self.eval("render", json!({"tabs": tabs, "folded": self.state.folded, "overlay": self.overlay,
-                                   "home": home,
+                                   "bookmarksBar": self.state.bookmarks_bar, "bookmarks": bbar_items,
+                                   "home": home, "zoom": zoom,
                                    "privateWindow": self.private_window,
                                    "bookmarked": marked, "shields": shields, "blocked": blocked,
                                    "back": back, "forward": forward, "live": live, "loading": loading,
@@ -927,9 +1141,15 @@ impl App {
         self.overlay = true;
         self.layout();
         let _ = self.chrome.focus();
-        let url = if mode == "here" { self.current().map_or("", |t| t.url.as_str()) } else { "" };
-        let url = if url == BLANK { "" } else { url };
-        self.eval("focusField", json!({"mode": mode, "overlay": self.overlay, "text": url}));
+        let draft = if mode == "here" { self.current().and_then(|t| t.draft.as_deref()) } else { None };
+        let (text, has_draft) = match draft {
+            Some(d) => (d, true),
+            None => {
+                let url = if mode == "here" { self.current().map_or("", |t| t.url.as_str()) } else { "" };
+                (if url == BLANK { "" } else { url }, false)
+            }
+        };
+        self.eval("focusField", json!({"mode": mode, "overlay": self.overlay, "text": text, "hasDraft": has_draft}));
     }
 
     fn done(&mut self, cancel: bool) {
@@ -937,8 +1157,16 @@ impl App {
         // out of the field (a click, or opening another tab) keeps it, as in
         // Chrome, so several new tabs can be open at once.
         if cancel {
-            if let Some(t) = self.current().filter(|t| t.url == BLANK) {
-                return if self.tabs.len() > 1 { self.close(t.id) } else { self.focus_field("here") };
+            if let Some(i) = self.active.and_then(|id| self.idx(id)) {
+                if self.tabs[i].draft.take().is_some() {
+                    self.render();
+                    if self.tabs[i].url == BLANK {
+                        return self.focus_field("here");
+                    }
+                } else if self.tabs[i].url == BLANK {
+                    let id = self.tabs[i].id;
+                    return if self.tabs.len() > 1 { self.close(id) } else { self.focus_field("here") };
+                }
             }
         }
         if self.tabs.is_empty() {
@@ -1017,6 +1245,35 @@ impl App {
             "inline": inline.as_ref().map(|(d, _)| d),
             "items": out,
         }));
+        // Debounced live search suggestions (off in private mode or when disabled in Settings).
+        let seq = self.suggest_gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        if !tabs_only && !private && self.state.search_suggestions && q.len() >= 2 && !q.contains("://") {
+            let gen_ref = self.suggest_gen.clone();
+            let proxy = self.proxy.clone();
+            let url = suggest_url(&self.state.engine, raw_q.trim());
+            let raw_owned = raw_q.to_string();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(120));
+                if gen_ref.load(std::sync::atomic::Ordering::SeqCst) != seq {
+                    return;
+                }
+                use std::os::windows::process::CommandExt;
+                let out = std::process::Command::new("curl.exe")
+                    .args(["-fsSL", "--max-time", "3", "-A", "Mozilla/5.0", &url])
+                    .creation_flags(0x0800_0000)
+                    .output();
+                if gen_ref.load(std::sync::atomic::Ordering::SeqCst) != seq {
+                    return;
+                }
+                if let Some(o) = out.ok().filter(|o| o.status.success()) {
+                    let body = String::from_utf8_lossy(&o.stdout);
+                    let list = parse_web_suggestions(&body);
+                    if !list.is_empty() {
+                        let _ = proxy.send_event(Ev::WebSuggest(raw_owned, list));
+                    }
+                }
+            });
+        }
     }
 
     fn panel(&self, kind: &str, q: &str) {
@@ -1049,6 +1306,7 @@ impl App {
                 let id = self.add_tab(BLANK.into(), private, None);
                 self.select(id);
             }
+            Cmd::NewWindow => self.open_new_window(),
             Cmd::PrivateWindow => self.open_private_window(),
             Cmd::Close => {
                 if let Some(id) = self.active {
@@ -1132,6 +1390,18 @@ impl App {
         if url != BLANK {
             let id = self.add_tab(url, private, Some(i + 1));
             self.select(id);
+        }
+    }
+
+    fn open_new_window(&self) {
+        let result = std::env::current_exe().and_then(|exe| {
+            let mut cmd = std::process::Command::new(exe);
+            cmd.arg("--new-window");
+            if self.private_window { cmd.arg("--private"); }
+            cmd.spawn()
+        });
+        if let Err(e) = result {
+            self.message("New window could not open", &e.to_string());
         }
     }
 
@@ -1503,7 +1773,7 @@ impl App {
     fn reset(&mut self) {
         let d = State::default();
         let s = &mut self.state;
-        (s.folded, s.engine, s.startup) = (d.folded, d.engine, d.startup);
+        (s.folded, s.bookmarks_bar, s.search_suggestions, s.engine, s.startup) = (d.folded, d.bookmarks_bar, d.search_suggestions, d.engine, d.startup);
         (s.home_shortcuts, s.home_icon_size, s.home_labels) = (d.home_shortcuts, d.home_icon_size, d.home_labels);
         (s.shields, s.cookie_notices, s.shields_off, s.shield) = (d.shields, d.cookie_notices, d.shields_off, d.shield);
         (s.passwords, s.autofill, s.downloads, s.zoom, s.gpu, s.language) = (d.passwords, d.autofill, d.downloads, d.zoom, d.gpu, d.language);
@@ -1528,6 +1798,26 @@ impl App {
         self.full = on;
         self.window.set_fullscreen(on.then(|| Fullscreen::Borderless(None)));
         self.layout();
+    }
+
+    /// Our own drag/resize instead of tao's: tao's sets a flag that only clears when
+    /// a move loop ends, so one request that never starts one (in full screen) blocks
+    /// every later drag.
+    fn hold(&self, hit: u32) {
+        if self.full {
+            return; // a full-screen window has nowhere to go
+        }
+        use windows::Win32::{
+            Foundation::{HWND, LPARAM, POINT, WPARAM},
+            UI::{Input::KeyboardAndMouse::ReleaseCapture, WindowsAndMessaging::{GetCursorPos, PostMessageW, WM_NCLBUTTONDOWN}},
+        };
+        let mut p = POINT::default();
+        unsafe {
+            let _ = GetCursorPos(&mut p);
+            let _ = ReleaseCapture();
+            let xy = (p.x as u16 as u32 | (p.y as u16 as u32) << 16) as i32 as isize;
+            let _ = PostMessageW(Some(HWND(self.window.hwnd() as _)), WM_NCLBUTTONDOWN, WPARAM(hit as usize), LPARAM(xy));
+        }
     }
 
     fn downloads(&self) {
@@ -1613,11 +1903,13 @@ impl App {
         ]);
         let items = [
             M::Item(1, "New tab\tCtrl+T".into(), true),
+            M::Item(15, "New window\tCtrl+N".into(), true),
             M::Item(2, "New private window\tCtrl+Shift+N".into(), true),
             M::Item(14, "New private tab".into(), true),
             M::Sep,
             M::Item(3, "History\tCtrl+Y".into(), true),
             M::Item(4, "Bookmarks\tCtrl+Shift+O".into(), true),
+            M::Check(16, "Bookmarks bar".into(), self.state.bookmarks_bar, true),
             M::Item(5, "Downloads\tCtrl+J".into(), true),
             M::Sub("Import and export".into(), imports),
             M::Sub("Extensions".into(), {
@@ -1665,8 +1957,15 @@ impl App {
         let view = self.current().and_then(|t| t.view.as_ref()).map(|v| v.webview());
         match k {
             1 => self.command(Cmd::NewTab),
+            15 => self.command(Cmd::NewWindow),
             2 => self.command(Cmd::PrivateWindow),
             14 => self.command(Cmd::Private),
+            16 => {
+                self.state.bookmarks_bar = !self.state.bookmarks_bar;
+                self.dirty = true;
+                self.layout();
+                self.render();
+            }
             3 => self.command(Cmd::History),
             4 => self.command(Cmd::Bookmarks),
             5 => self.downloads(),
@@ -1799,7 +2098,8 @@ impl App {
             json!({"id": x.id, "name": x.name, "enabled": x.enabled, "popup": popup.is_some(), "options": options.is_some()})
         }).collect();
         let sources: Vec<String> = import::sources().into_iter().map(|s| s.label).collect();
-        let o = json!({"folded": self.state.folded, "engine": self.state.engine,
+        let o = json!({"folded": self.state.folded, "bookmarksBar": self.state.bookmarks_bar,
+            "searchSuggestions": self.state.search_suggestions, "engine": self.state.engine,
             "home": {"show": self.state.home_shortcuts, "size": self.state.home_icon_size, "labels": self.state.home_labels},
             "privateWindow": self.private_window,
             "engines": ENGINES, "startup": self.state.startup, "shields": s.on,
@@ -1838,6 +2138,11 @@ impl App {
                 self.state.folded = b;
                 self.layout();
             }
+            "bookmarks-bar" => {
+                self.state.bookmarks_bar = b;
+                self.layout();
+            }
+            "search-suggestions" => self.state.search_suggestions = b,
             "engine" => {
                 if let Some(e) = v.as_str().filter(|e| e.starts_with("https://") && e.contains("%s")) {
                     self.state.engine = e.into();
@@ -2051,6 +2356,9 @@ impl App {
             }
             "select" => self.select(id),
             "close" => self.close(id),
+            "draft" => self.set_draft(s("text")),
+            "reorder" => self.reorder(id, m["to"].as_u64().unwrap_or(0) as usize),
+            "detach" => self.detach(id, m["x"].as_i64().map(|v| v as i32), m["y"].as_i64().map(|v| v as i32)),
             "tabmenu" => self.tab_menu(id),
             "mute" => self.mute(id),
             "set" => self.set(&s("key"), &m["value"]),
@@ -2113,6 +2421,10 @@ impl App {
                 "field" => self.command(Cmd::Field),
                 "back" => self.command(Cmd::Back),
                 "forward" => self.command(Cmd::Forward),
+                "zoom-reset" => {
+                    self.set_zoom(0);
+                    self.render();
+                }
                 "reload" => {
                     if let Some(v) = self.current().and_then(|t| t.view.as_ref()) {
                         let _ = v.reload();
@@ -2127,8 +2439,8 @@ impl App {
             },
             "done" => self.done(m["cancel"].as_bool().unwrap_or(false)),
             // Our own title bar: the tab row or sidebar is where the window is held.
-            "drag" => drop(self.window.drag_window()),
-            "resize-top" => drop(self.window.drag_resize_window(ResizeDirection::North)),
+            "drag" => self.hold(windows::Win32::UI::WindowsAndMessaging::HTCAPTION),
+            "resize-top" => self.hold(windows::Win32::UI::WindowsAndMessaging::HTTOP),
             "minimize" => self.window.set_minimized(true),
             "maximize" => self.window.set_maximized(!self.window.is_maximized()),
             "quit" => self.quit = true,
@@ -2160,6 +2472,7 @@ impl App {
             Ev::Url(id, url) => {
                 if let Some(i) = self.idx(id) {
                     self.tabs[i].url = url;
+                    self.tabs[i].draft = None;
                     self.tabs[i].loading = true;
                     self.render();
                 }
@@ -2199,6 +2512,21 @@ impl App {
                     (self.tabs[i].audio, self.tabs[i].muted) = (playing, muted);
                     self.render();
                 }
+            }
+            Ev::Zoom(id) => {
+                if Some(id) == self.active {
+                    self.render();
+                }
+            }
+            Ev::WebSuggest(q, items) => {
+                self.eval("webSuggest", json!({"q": q, "items": items}));
+            }
+            Ev::Attach(url, draft, private) => {
+                let id = self.add_tab(url, private || self.private_window, None);
+                if let Some(i) = self.idx(id) {
+                    self.tabs[i].draft = draft;
+                }
+                self.select(id);
             }
             // A click into the other half of a split view hands it the keys.
             Ev::Focused(id) => {
@@ -2251,6 +2579,12 @@ impl App {
 
     fn persist(&mut self) {
         if self.private_window {
+            self.dirty = false;
+            self.last_save = Instant::now();
+            return;
+        }
+        if self.secondary_window {
+            save("history.json", &self.history);
             self.dirty = false;
             self.last_save = Instant::now();
             return;
@@ -2318,12 +2652,47 @@ fn paint(window: &Window, theme: Theme) {
     window.set_background_color(Some(if theme == Theme::Dark { (31, 31, 31, 255) } else { (243, 243, 243, 255) }));
 }
 
+#[derive(Default, Debug, PartialEq, Eq)]
+struct LaunchArgs {
+    private: bool,
+    new_window: bool,
+    url: Option<String>,
+    draft: Option<String>,
+    pos: Option<(i32, i32)>,
+}
+
+impl LaunchArgs {
+    fn parse<I: IntoIterator<Item = String>>(args: I) -> Self {
+        let mut out = Self::default();
+        let mut iter = args.into_iter();
+        let (mut x, mut y) = (None, None);
+        while let Some(a) = iter.next() {
+            match a.as_str() {
+                "--private" => out.private = true,
+                "--new-window" => out.new_window = true,
+                "--url" => out.url = iter.next(),
+                "--draft" => out.draft = iter.next(),
+                "--x" => x = iter.next().and_then(|v| v.parse().ok()),
+                "--y" => y = iter.next().and_then(|v| v.parse().ok()),
+                s if !s.starts_with('-') && out.url.is_none() => out.url = Some(a),
+                _ => {}
+            }
+        }
+        if let (Some(x), Some(y)) = (x, y) {
+            out.pos = Some((x, y));
+        }
+        out
+    }
+}
+
 fn main() {
-    let private_window = std::env::args_os().skip(1).any(|a| a == "--private");
+    let launch = LaunchArgs::parse(std::env::args().skip(1));
+    let private_window = launch.private;
+    let secondary_window = launch.new_window;
     let private_profile = private_profile_name();
     let event_loop = EventLoopBuilder::<Ev>::with_user_event().build();
     let proxy = event_loop.create_proxy();
-    let window = WindowBuilder::new()
+    let mut wb = WindowBuilder::new()
         .with_title("Brisklark")
         .with_inner_size(LogicalSize::new(1280.0, 820.0))
         .with_min_inner_size(LogicalSize::new(480.0, 320.0))
@@ -2332,9 +2701,11 @@ fn main() {
         .with_decorations(false)
         .with_undecorated_shadow(true)
         .with_window_icon(Icon::from_resource(1, None).ok())
-        .with_taskbar_icon(Icon::from_resource(1, None).ok())
-        .build(&event_loop)
-        .expect("window");
+        .with_taskbar_icon(Icon::from_resource(1, None).ok());
+    if let Some((x, y)) = launch.pos {
+        wb = wb.with_position(TaoLogicalPosition::new((x - 120).max(0) as f64, (y - 18).max(0) as f64));
+    }
+    let window = wb.build(&event_loop).expect("window");
     paint(&window, window.theme());
 
     let mut state: State = load("state.json");
@@ -2349,6 +2720,7 @@ fn main() {
     let history: Vec<Visit> = if private_window { vec![] } else { load("history.json") };
     let ipc = proxy.clone();
     sweep_private();
+    sweep_windows();
     let profile = if private_window {
         private_dir().join(std::process::id().to_string())
     } else {
@@ -2402,7 +2774,9 @@ fn main() {
         last_save: Instant::now(),
         quit: false,
         private_window,
+        secondary_window,
         private_profile,
+        suggest_gen: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
     };
     if private_window && !is_in_private(&app.chrome) {
         app.message("Private browsing unavailable", "Update Microsoft Edge WebView2 to use private browsing. No pages were opened.");
@@ -2410,39 +2784,78 @@ fn main() {
     }
     app.apply_profile(&app.chrome);
     app.list_exts();
-    // On startup: the last session, or (Settings) just the pinned tabs and a new tab.
+    // On startup: a detached/explicit window opens its tab; otherwise restore the last session.
     let fresh = app.state.startup == "new";
-    let mut pairs: Vec<(u32, u32)> = vec![]; // saved pair number, tab
-    for s in std::mem::take(&mut app.state.tabs) {
-        if fresh && !s.pinned {
-            continue;
+    if secondary_window || launch.url.is_some() {
+        let url = launch.url.unwrap_or_else(|| BLANK.into());
+        let id = app.add_tab(url, private_window, None);
+        if let Some(t) = app.tabs.last_mut() {
+            t.draft = launch.draft;
         }
-        let id = app.add_tab(s.url, false, None);
-        let t = app.tabs.last_mut().unwrap();
-        (t.title, t.pinned) = (s.title, s.pinned);
-        if s.pair != 0 {
-            match pairs.iter().find(|p| p.0 == s.pair) {
-                Some(&(_, other)) => {
-                    for (a, b) in [(id, other), (other, id)] {
-                        let i = app.idx(a).unwrap();
-                        app.tabs[i].partner = Some(b);
+        app.dirty = false;
+        let p = app.proxy.clone();
+        shield::refresh(lists(&app.state), false, move |c| {
+            let _ = p.send_event(Ev::Shield(c));
+        });
+        app.fetch_ubo(false);
+        app.select(id);
+    } else {
+        let mut pairs: Vec<(u32, u32)> = vec![]; // saved pair number, tab
+        for s in std::mem::take(&mut app.state.tabs) {
+            if fresh && !s.pinned {
+                continue;
+            }
+            let id = app.add_tab(s.url, false, None);
+            let t = app.tabs.last_mut().unwrap();
+            (t.title, t.pinned) = (s.title, s.pinned);
+            if s.pair != 0 {
+                match pairs.iter().find(|p| p.0 == s.pair) {
+                    Some(&(_, other)) => {
+                        for (a, b) in [(id, other), (other, id)] {
+                            let i = app.idx(a).unwrap();
+                            app.tabs[i].partner = Some(b);
+                        }
                     }
+                    None => pairs.push((s.pair, id)),
                 }
-                None => pairs.push((s.pair, id)),
             }
         }
+        app.dirty = false;
+        let p = app.proxy.clone();
+        shield::refresh(lists(&app.state), false, move |c| {
+            let _ = p.send_event(Ev::Shield(c));
+        });
+        app.fetch_ubo(false);
+        if fresh || app.tabs.is_empty() {
+            let id = app.add_tab(BLANK.into(), false, None);
+            app.select(id);
+        } else if let Some(t) = app.tabs.get(app.state.active).or(app.tabs.first()) {
+            app.select(t.id);
+        }
     }
-    app.dirty = false;
-    let p = app.proxy.clone();
-    shield::refresh(lists(&app.state), false, move |c| {
-        let _ = p.send_event(Ev::Shield(c));
-    });
-    app.fetch_ubo(false);
-    if fresh || app.tabs.is_empty() {
-        let id = app.add_tab(BLANK.into(), false, None);
-        app.select(id);
-    } else if let Some(t) = app.tabs.get(app.state.active).or(app.tabs.first()) {
-        app.select(t.id);
+
+    app.register_window();
+    // Watch for tabs dragged into this window from another Brisklark window.
+    {
+        let drop_proxy = app.proxy.clone();
+        let prefix = format!("drop-{}-", std::process::id());
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_millis(120));
+            let Ok(entries) = fs::read_dir(windows_dir()) else { continue };
+            for e in entries.flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if !name.starts_with(&prefix) || !name.ends_with(".json") {
+                    continue;
+                }
+                let path = e.path();
+                if let Ok(bytes) = fs::read(&path) {
+                    let _ = fs::remove_file(&path);
+                    if let Ok(d) = serde_json::from_slice::<TabDrop>(&bytes) {
+                        let _ = drop_proxy.send_event(Ev::Attach(d.url, d.draft, d.private));
+                    }
+                }
+            }
+        });
     }
 
     event_loop.run(move |event, _, flow| {
@@ -2453,6 +2866,7 @@ fn main() {
                 app.event(ev);
                 if app.quit {
                     app.persist();
+                    let _ = fs::remove_file(windows_dir().join(format!("{}.json", std::process::id())));
                     if app.relaunch {
                         relaunch(app.private_window);
                     }
@@ -2462,9 +2876,14 @@ fn main() {
             Event::WindowEvent { event, .. } => match event {
                 WindowEvent::CloseRequested => {
                     app.persist();
+                    let _ = fs::remove_file(windows_dir().join(format!("{}.json", std::process::id())));
                     *flow = ControlFlow::Exit;
                 }
-                WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => app.layout(),
+                WindowEvent::Moved(_) => app.register_window(),
+                WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                    app.layout();
+                    app.register_window();
+                }
                 WindowEvent::ThemeChanged(theme) => paint(&app.window, theme),
                 WindowEvent::CursorMoved { position, .. } => app.pointer(position.x / app.window.scale_factor()),
                 WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
@@ -2510,6 +2929,7 @@ mod tests {
         assert_eq!(shortcut('M' as u32, true, true, false), Some(Cmd::Markdown));
         assert_eq!(shortcut('M' as u32, true, false, false), None);
         assert_eq!(shortcut('T' as u32, true, true, false), Some(Cmd::Reopen));
+        assert_eq!(shortcut('N' as u32, true, false, false), Some(Cmd::NewWindow));
         assert_eq!(shortcut('N' as u32, true, true, false), Some(Cmd::PrivateWindow));
         assert_eq!(shortcut('9' as u32, true, false, false), Some(Cmd::Nth(usize::MAX)));
         assert_eq!(shortcut(0x09, true, true, false), Some(Cmd::PrevTab));
@@ -2624,5 +3044,31 @@ mod tests {
         assert_eq!(inline_completion("youtube.com", &bookmarks, &history, &[]), None);
         assert_eq!(inline_completion("y ", &bookmarks, &history, &[]), None);
         assert_eq!(inline_completion("about", &bookmarks, &history, &["about:blank"]), None);
+    }
+
+    #[test]
+    fn launch_args_parse_detached_window_flags() {
+        let args = LaunchArgs::parse([
+            "--new-window", "--private", "--url", "https://example.com/", "--draft", "hello", "--x", "420", "--y", "150",
+        ].into_iter().map(String::from));
+        assert_eq!(args, LaunchArgs {
+            private: true,
+            new_window: true,
+            url: Some("https://example.com/".into()),
+            draft: Some("hello".into()),
+            pos: Some((420, 150)),
+        });
+    }
+
+    #[test]
+    fn web_suggestions_parse_opensearch_json() {
+        assert!(suggest_url("https://www.google.com/search?q=%s", "rust lang").contains("suggestqueries.google.com"));
+        assert!(suggest_url("https://www.bing.com/search?q=%s", "rust").contains("api.bing.com"));
+        assert!(suggest_url("https://duckduckgo.com/?q=%s", "rust").contains("duckduckgo.com/ac"));
+        assert_eq!(
+            parse_web_suggestions(r#"["rust",["rust lang","rust book","rustup","rust cargo","rustacean","extra"]]"#),
+            vec!["rust lang", "rust book", "rustup", "rust cargo", "rustacean"]
+        );
+        assert!(parse_web_suggestions("not json").is_empty());
     }
 }
